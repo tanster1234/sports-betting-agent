@@ -12,6 +12,12 @@ small samples.  Every number here comes with its uncertainty:
   from zero
 * drawdown, losing streaks, and a simple tilt detector (stake size after
   losing days vs after winning days)
+
+Quiet-day picks (tier ``entertainment``) and promo bets (tier ``promo``: profit boosts, odds
+boosts, no-sweat and bonus bets) stay out of the record that judges picking and get a line of
+their own: a month of 50% boosts is worth +18% a bet and would read as skill.  Drawdown, tilt and
+the stop-loss count every bet, because the money is real.  A bonus bet's stake was never cash,
+so a losing one costs nothing and its stake is left out of the money staked.
 """
 
 from __future__ import annotations
@@ -19,12 +25,15 @@ from __future__ import annotations
 import math
 import random
 from collections import defaultdict
+from datetime import date, datetime, timezone
 from statistics import NormalDist
 from typing import Dict, Iterable, List, Optional, Sequence
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 _ND = NormalDist()
 SETTLED = {"win", "loss", "push", "half_win", "half_loss"}
 ENTERTAINMENT = "entertainment"     # quiet-day picks (betlab/quietday.py): no edge by design
+PROMO = "promo"                     # boosts, no-sweat and bonus bets (betlab/boost.py): promo value, not picking
 
 
 def _ret(b: dict) -> float:
@@ -36,12 +45,15 @@ def _summ(rows: Sequence[dict]) -> dict:
     w = sum(b["status"] in ("win", "half_win") for b in rows)
     l = sum(b["status"] in ("loss", "half_loss") for b in rows)
     p = sum(b["status"] == "push" for b in rows)
-    staked = sum(b["stake"] for b in rows)
+    staked = sum(b["stake"] for b in rows if not b.get("bonus"))      # a bonus bet's stake is not cash
     pnl = sum(b["pnl"] for b in rows)
     out = {"bets": n, "wins": w, "losses": l, "pushes": p, "staked": round(staked, 2), "pnl": round(pnl, 2),
            "roi_pct": round(100 * pnl / staked, 2) if staked else None,
            "win_pct_ex_push": round(100 * w / (w + l), 1) if (w + l) else None,
            "avg_decimal": round(sum(b["price_decimal"] for b in rows) / n, 3) if n else None}
+    bonus = sum(b["stake"] for b in rows if b.get("bonus"))
+    if bonus:
+        out["bonus_staked"] = round(bonus, 2)
     clv = [b["clv_ev"] for b in rows if b.get("clv_ev") is not None]
     if clv:
         out["avg_clv_pct"] = round(100 * sum(clv) / len(clv), 2)
@@ -98,17 +110,22 @@ def calibration(rows: Sequence[dict], bins: Sequence[float] = (0, .35, .45, .5, 
 
 
 def brier_scores(rows: Sequence[dict]) -> dict:
+    """Brier of your probabilities, and vs the market's on the bets that have one (``n_market``):
+    one bet without a market probability no longer hides the comparison for the whole ledger."""
     pts = [b for b in rows if b["status"] in ("win", "loss") and b.get("model_prob") is not None]
     if not pts:
         return {}
     y = [1.0 if b["status"] == "win" else 0.0 for b in pts]
     bm = sum((b["model_prob"] - yi) ** 2 for b, yi in zip(pts, y)) / len(pts)
     out = {"n": len(pts), "brier_model": round(bm, 4)}
-    mk = [(b.get("close_fair_prob") or b.get("market_prob")) for b in pts]
-    if all(m is not None for m in mk):
-        bk = sum((m - yi) ** 2 for m, yi in zip(mk, y)) / len(pts)
+    both = [(b["model_prob"], b.get("close_fair_prob") or b.get("market_prob"), yi) for b, yi in zip(pts, y)]
+    both = [t for t in both if t[1] is not None]
+    if both:
+        bm_same = sum((p - yi) ** 2 for p, _, yi in both) / len(both)       # your Brier on the same bets
+        bk = sum((m - yi) ** 2 for _, m, yi in both) / len(both)
+        out["n_market"] = len(both)
         out["brier_market"] = round(bk, 4)
-        out["brier_skill_vs_market"] = round(1 - bm / bk, 4) if bk else None
+        out["brier_skill_vs_market"] = round(1 - bm_same / bk, 4) if bk else None
     return out
 
 
@@ -179,15 +196,19 @@ def performance_report(bets: Iterable[dict], bankroll_start: Optional[float] = N
                        group_by: Sequence[str] = ("sport", "market", "book", "tier")) -> dict:
     """Skill record (ROI, CLV, calibration, verdict) over value bets; money (drawdown, tilt) over every bet.
 
-    Quiet-day picks (tier ``entertainment``) are bets with no edge by design, so they are kept out
-    of the record that judges skill and summarised on their own.
+    Quiet-day picks (tier ``entertainment``) have no edge by design and promo bets (tier ``promo``)
+    owe their edge to the promo, so both are kept out of the record that judges skill and
+    summarised on their own lines.
     """
     every = [b for b in bets if b.get("status") in SETTLED and b.get("pnl") is not None]
-    rows = [b for b in every if b.get("tier") != ENTERTAINMENT]
+    rows = [b for b in every if b.get("tier") not in (ENTERTAINMENT, PROMO)]
     fun = [b for b in every if b.get("tier") == ENTERTAINMENT]
+    promo = [b for b in every if b.get("tier") == PROMO]
     out: dict = {"overall": _summ(rows)}
     if fun:
         out["entertainment"] = _summ(fun)
+    if promo:
+        out["promo"] = _summ(promo)
     lo, hi = bootstrap_roi_ci(rows)
     if lo is not None:
         out["overall"]["roi_ci95_pct"] = [round(100 * lo, 2), round(100 * hi, 2)]
@@ -210,12 +231,77 @@ def performance_report(bets: Iterable[dict], bankroll_start: Optional[float] = N
     out["calibration"] = calibration(rows)
     out["brier"] = brier_scores(rows)
     out["drawdown"] = drawdown(every, bankroll_start)
-    out["tilt"] = tilt_check(every)
+    out["tilt"] = tilt_check([b for b in every if not b.get("bonus")])     # bonus stakes are not the user's sizing
     roi = (out["overall"]["roi_pct"] or 0) / 100
     out["bets_needed_to_confirm_current_roi"] = bets_needed(roi) if roi > 0 else None
     out["verdict"] = verdict(len(rows), roi_t, clv_t)
     out["open_bets"] = sum(1 for b in bets if b.get("status") == "open") if isinstance(bets, list) else None
     return out
+
+
+# ---------------------------------------------------------------------------
+# Today: exposure and the stop-loss, for sizing a new bet
+# ---------------------------------------------------------------------------
+
+def _zone(tz: str):
+    try:
+        return ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):       # no time-zone database (e.g. bare Windows): use UTC
+        return timezone.utc
+
+
+def _local_day(iso, zone) -> Optional[date]:
+    if not iso:
+        return None
+    try:
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(zone).date()
+
+
+def todays_exposure(bets: Iterable[dict], bankroll: float, tz: str = "America/New_York",
+                    today: Optional[date] = None) -> Dict[str, float]:
+    """Ledger exposure in ``kelly.stake_plan``'s format, as fractions of bankroll: stakes placed today
+    count toward the day ("__day__") and their sport, open bets and today's toward their game
+    ("game:<event>", so name the game as the ledger does).  Voids and bonus-bet stakes are not cash."""
+    zone = _zone(tz)
+    day = today or datetime.now(zone).date()
+    out: Dict[str, float] = {}
+
+    def add(key: str, x: float) -> None:
+        out[key] = out.get(key, 0.0) + x
+
+    for b in bets:
+        if b.get("status") == "void" or b.get("bonus") or not b.get("stake"):
+            continue
+        x = float(b["stake"]) / float(bankroll)
+        placed_today = _local_day(b.get("placed_at"), zone) == day
+        if placed_today:
+            add("__day__", x)
+            add(f"sport:{str(b.get('sport') or 'any').upper()}", x)
+        if placed_today or b.get("status") == "open":
+            add(f"game:{b.get('event')}", x)
+    return {k: round(v, 6) for k, v in out.items()}
+
+
+def stop_loss_hit(bets: Iterable[dict], profile: dict, bankroll: Optional[float] = None,
+                  tz: str = "America/New_York", today: Optional[date] = None) -> Optional[str]:
+    """Why no new bet today, or None: the drawdown from the peak is at ``stop_loss_drawdown_pct``
+    (pause 48 h), or today's settled losses reach ``daily_stop_loss_pct`` of bankroll (stop for the day)."""
+    bank = float(bankroll or profile["bankroll"])
+    zone = _zone(tz)
+    day = today or datetime.now(zone).date()
+    done = [b for b in bets if b.get("status") in SETTLED and b.get("pnl") is not None]
+    dd = drawdown(done, bank).get("current_drawdown_pct")
+    limit = 100 * float(profile.get("stop_loss_drawdown_pct") or 0)
+    if limit and dd is not None and dd >= limit:
+        return f"Drawdown {dd}% >= stop-loss {limit:g}%: pause 48h and review."
+    lost = -sum(b["pnl"] for b in done if _local_day(b.get("settled_at"), zone) == day)
+    daily = float(profile.get("daily_stop_loss_pct") or 0)
+    if daily and lost >= daily * bank - 1e-9:
+        return f"Down ${lost:.2f} today, at the {100 * daily:g}% daily stop-loss: stop for the day."
+    return None
 
 
 def render_markdown(rep: dict, title: str = "Performance review") -> str:
@@ -233,6 +319,11 @@ def render_markdown(rep: dict, title: str = "Performance review") -> str:
         e = rep["entertainment"]
         L.append(f"**Quiet-day picks** (entertainment, not in the record above) {e['wins']}-{e['losses']}-{e['pushes']}"
                  f"  |  **Staked** {e['staked']}  |  **P&L** {e['pnl']}")
+    if rep.get("promo"):
+        e = rep["promo"]
+        clv = f"  |  **Avg CLV** {e['avg_clv_pct']}% on the original prices" if "avg_clv_pct" in e else ""
+        L.append(f"**Promo bets** (boosts, no-sweat and bonus bets: promo value, not in the record above) "
+                 f"{e['wins']}-{e['losses']}-{e['pushes']}  |  **Staked** {e['staked']}  |  **P&L** {e['pnl']}{clv}")
     L += ["", f"**Verdict:** {rep['verdict']}", ""]
     if rep.get("bets_needed_to_confirm_current_roi"):
         L.append(f"_At the current ROI you need ~{rep['bets_needed_to_confirm_current_roi']} bets before it is distinguishable from zero._\n")

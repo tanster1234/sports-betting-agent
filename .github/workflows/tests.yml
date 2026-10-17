@@ -35,3 +35,6 @@ jobs:
           python -m betlab liveread --summary tests/fixtures/espn_wnba_live_summary.json --offer ml:away:0:110:dk --sharp ml:-105:-115
           python -m betlab liveread validate
           echo '[{"label":"CLE ML","p_win":0.521,"price":-112,"market":"moneyline"}]' | python -m betlab quietday --json -
+          python -m betlab boost --p 0.5 --price -110 --boost 0.5
+          python -m betlab kalshi td --date 20261018 --markets-json tests/fixtures/kalshi_nfl_td_20261018.json
+          python -m betlab kalshi scan --league ncaaf --now 2026-10-17T18:06:00Z --scoreboard-json tests/fixtures/espn_ncaaf_scoreboard_20261017.json --markets-json tests/fixtures/kalshi_ncaaf_markets_20261017.json

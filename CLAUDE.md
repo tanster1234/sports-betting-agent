@@ -8,7 +8,8 @@ adult user to act on — Claude never places bets.
 ## Always
 
 - **Do all betting math with `python3 -m betlab ...`** (run from the repo root). Conversions,
-  devig, EV, Kelly, CLV, series, props, parlays — no mental arithmetic on odds.
+  devig, EV, Kelly, CLV, series, props, parlays, profit boosts and other promos — no mental
+  arithmetic on odds.
 - **Start from the market.** Blend model probabilities with the devigged market price
   (profile `model_weight`) before computing EV; raw model probabilities are overconfident.
 - **Require a computed edge and a stated information edge** for any recommendation; otherwise
@@ -16,8 +17,18 @@ adult user to act on — Claude never places bets.
   (profile `quiet_day_pick`), a PASS day may add one **quiet-day pick**: the single bet closest to
   the sharp fair price, labelled "entertainment, not value", at a small fixed stake
   (`python3 -m betlab quietday`), logged with `--tier entertainment`.
+- **Expect main lines to PASS; promos are the realistic edge.** DraftKings main lines (measured
+  Oct 2026) usually sit about 4% under the sharp exchange price (the book's vig), and the gap
+  between book and exchange predicts too little line movement to beat that, so a main-line scan
+  (`python3 -m betlab kalshi scan`) will usually PASS. A sportsbook profit boost or other promo
+  (odds boost, no-sweat bet, bonus bet) that lifts a near-fair bet above the EV bar counts as the
+  stated edge — a structural one, not a handicapping one. Price it against the sharp fair price
+  with `python3 -m betlab boost`, size it with the usual Kelly + caps, log it with `--tier promo`
+  (kept out of the skill record), and let the token expire when nothing clears the bar: a promo
+  is a reason to place a bet, never to bet more, and never on a stop-loss day.
 - **Size with fractional Kelly + caps** (`python3 -m betlab stake`), never by confidence tiers.
-- **Use current data** with timestamps; if live fetches are blocked (sandbox network policy),
+- **Use current data** with timestamps (DraftKings lines from ESPN, sharp prices from the Kalshi
+  exchange via `python3 -m betlab kalshi`); if live fetches are blocked (sandbox network policy),
   fall back to WebSearch/WebFetch and say so.
 - **Log and measure**: give ledger commands for every bet; judge skill by CLV with sample sizes
   and confidence intervals, not by short-run results.
@@ -38,14 +49,14 @@ adult user to act on — Claude never places bets.
 
 | Skill | Use for |
 |---|---|
-| `betting-analyst` | "what should I bet", picks, slate scans, single-game analysis, output card |
+| `betting-analyst` | "what should I bet", picks, slate scans, boost tokens and promos, single-game analysis, output card |
 | `wnba-betting` | anything WNBA — calibrated model, 2026 context, playoffs, props notes |
 | `multi-sport-context` | NBA / NFL / MLB / NHL / NCAAF / NCAAB context and pricing |
 | `tennis-betting` | ATP / WTA — match, total games, handicaps, sets, live, scan, surface Elo |
 | `mlb-betting` | MLB — run lines, alt totals, team totals, F5, NRFI from the sharp ML + total; scan; pitchers/bullpen context |
-| `odds-math` | conversions, devig, EV, hold, CLV, parlays, alt lines |
+| `odds-math` | conversions, devig, EV, hold, CLV, parlays, alt lines, profit boosts, bonus bets |
 | `player-props` | props and same-game parlays |
-| `sports-data-ingestion` | schedules, injuries, odds, line shopping, value scans |
+| `sports-data-ingestion` | schedules, injuries, odds, Kalshi exchange prices, line shopping, value scans |
 | `bet-red-team` | bias checklist + adversarial subagent before a bet |
 | `bankroll-management` | stakes, caps, drawdowns, stop-loss |
 | `bet-tracking` | ledger, closing lines, performance reviews, leg post-mortems |
@@ -58,12 +69,14 @@ adult user to act on — Claude never places bets.
 - Bettor profile: `config/profile.json` (gitignored; copy `config/profile.example.json`). Holds
   bankroll, Kelly fraction, caps, EV thresholds, model weights, books, state, ledger path.
 - Odds API key: `export ODDS_API_KEY=...` (optional; ESPN fetches need no key).
+- Kalshi: the public trade API needs no key; `betlab kalshi` waits at least 2 s between calls and
+  backs off on HTTP 429.
 - Ledger: `data/ledger/bets.jsonl` (gitignored, append-only, hash-chained).
 
 ## Development
 
 ```bash
-python3 -m pytest -q          # ~300 tests, ~10 seconds, stdlib + pytest only
+python3 -m pytest -q          # ~440 tests, ~10 seconds, stdlib + pytest only
 ruff check betlab tests       # lint (config in pyproject.toml)
 python3 -m betlab -h          # CLI help
 ```
@@ -91,4 +104,8 @@ python3 -m betlab -h          # CLI help
   script and each other — rebuilt by `scripts/refresh_nfl_leg_correlations.py` (stdlib; nflverse weekly
   player stats to the gitignored `data/nfl/player_stats/`). Golden numbers in `tests/test_slips.py`;
   post-mortems (`betlab postmortem`) are tested there too.
+- Promos (`betlab boost`) have golden numbers in `tests/test_boost.py`. The Kalshi scanner and
+  anytime-TD board (`betlab kalshi`) are tested offline on real ESPN and Kalshi payloads saved in
+  `tests/fixtures/` (Oct 17-19, 2026) in `tests/test_kalshi.py`; network code takes injected
+  `fetch`/`sleep`, so no test touches the network.
 - Skill evals live in `evals/` (see `evals/README.md`).

@@ -102,6 +102,13 @@ def format_american(american: Number) -> str:
     return f"+{a}" if a > 0 else str(a)
 
 
+def format_american_at_least(decimal: Number) -> str:
+    """Decimal -> American, rounded toward the better price (+112.2 -> +113, -142.9 -> -142), so a
+    "bet only at X or better" number still clears its bar itself; ``format_american`` rounds to
+    the nearest, which misses the bar about half the time."""
+    return format_american(math.ceil(decimal_to_american(decimal) - 1e-9))
+
+
 # ---------------------------------------------------------------------------
 # Market margin
 # ---------------------------------------------------------------------------

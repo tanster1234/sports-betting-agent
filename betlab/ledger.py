@@ -11,6 +11,11 @@ adapted for a single bettor:
   with a reason — the same "no double payout" guarantee a wallet needs.
 * Prices are parsed once (American or decimal) and both forms are stored, so
   reports never re-derive odds from strings.
+* Promo bets have tier ``promo``.  A boosted bet is logged at the boosted price
+  (what pays out) with ``price_before``, the price before the boost; its closing
+  line value is measured on ``price_before``, since the boost is promo value, not
+  a better read of the game.  A bonus bet (``bonus``) staked money that was never
+  cash, so a loss costs nothing and a win pays the winnings.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from .odds import decimal_to_american, devig, parse_price
+from .report import PROMO
 
 TOTAL_LIKE = {"total", "team_total", "period_total"}
 SPREAD_LIKE = {"spread", "period_spread"}
@@ -119,7 +125,8 @@ class Ledger:
               model_push_prob: Optional[float] = None, market_prob: Optional[float] = None,
               event_date: Optional[str] = None, tier: Optional[str] = None, units: Optional[float] = None,
               tags: Optional[List[str]] = None, notes: Optional[str] = None, bet_id: Optional[str] = None,
-              placed_at: Optional[str] = None, side: Optional[str] = None) -> dict:
+              placed_at: Optional[str] = None, side: Optional[str] = None, price_before=None,
+              bonus: bool = False) -> dict:
         market = market.lower()
         if market not in MARKETS:
             raise LedgerError(f"market must be one of {sorted(MARKETS)}")
@@ -127,6 +134,11 @@ class Ledger:
         if stake <= 0:
             raise LedgerError("stake must be > 0")
         d = parse_price(price)
+        if price_before is not None or bonus:
+            if tier not in (None, PROMO):
+                raise LedgerError(f"a boosted or bonus bet is a promo bet: log it with tier {PROMO}, so its "
+                                  "promo value stays out of the record that judges picking")
+            tier = PROMO
         for name, p in (("model_prob", model_prob), ("market_prob", market_prob)):
             if p is not None and not 0 < float(p) < 1:
                 raise LedgerError(f"{name} must be in (0,1)")
@@ -145,9 +157,15 @@ class Ledger:
             "event_date": event_date, "tier": tier, "tags": tags or [], "notes": notes,
             "placed_at": placed_at or _now(),
         }
+        if price_before is not None:
+            db = parse_price(price_before)
+            ev.update({"price_before_decimal": round(db, 6), "price_before_american": round(decimal_to_american(db), 2)})
+        if bonus:
+            ev["bonus"] = True
         if model_prob is not None:
             pp = float(model_push_prob or 0.0)
-            ev["ev_at_placement"] = round(float(model_prob) * (d - 1.0) - max(0.0, 1 - float(model_prob) - pp), 6)
+            lose = 0.0 if bonus else max(0.0, 1 - float(model_prob) - pp)       # a lost bonus bet costs no cash
+            ev["ev_at_placement"] = round(float(model_prob) * (d - 1.0) - lose, 6)
         return self._append(ev)
 
     def close(self, bet_id: str, close_price, close_line: Optional[float] = None,
@@ -159,6 +177,10 @@ class Ledger:
         ev = {"type": "close", "bet_id": bet_id, "close_decimal": round(dc, 6),
               "close_american": round(decimal_to_american(dc), 2),
               "close_line": None if close_line is None else float(close_line)}
+        if st.get("price_before_decimal"):
+            # a boosted bet: CLV on the price before the boost, which is what the read of the game earned
+            st = {**st, "price_decimal": st["price_before_decimal"], "price_american": st["price_before_american"]}
+            ev["clv_basis"] = "price_before"
         d_bet = st["price_decimal"]
         same_number = close_line is None or st.get("line") is None or float(close_line) == float(st["line"])
         if close_other_price is not None:
@@ -217,6 +239,8 @@ class Ledger:
         if st.get("status") in RESULTS and not correction_reason:
             raise LedgerError(f"bet {bet_id} already settled as {st['status']}; pass correction_reason to re-grade")
         pnl = pnl_for(result, st["stake"], st["price_decimal"])
+        if st.get("bonus"):
+            pnl = max(0.0, pnl)                     # the stake was a bonus bet, not cash
         ev = {"type": "settle", "bet_id": bet_id, "result": result, "pnl": round(pnl, 2),
               "settled_at": settled_at or _now()}
         if correction_reason:

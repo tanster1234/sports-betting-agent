@@ -3,8 +3,9 @@ name: betting-analyst
 description: >
   The end-to-end sports-betting analysis pipeline. Use whenever someone asks "what should I bet
   today?", wants picks, a betting card, a slate scan, "should I bet X?", "is this line good?",
-  "is this a lock?", or any evaluation/recommendation of wagers (spreads, totals, moneylines,
-  props, parlays, futures) in the WNBA, NBA, NFL, MLB, NHL or college. It pulls current data,
+  "is this a lock?", "how should I use my boost?", or any evaluation/recommendation of wagers
+  (spreads, totals, moneylines, props, parlays, futures, profit boosts and other sportsbook
+  promos) in the WNBA, NBA, NFL, MLB, NHL or college. It pulls current data,
   prices every candidate with the betlab scripts (never mental math), blends model and market,
   red-teams each pick, sizes stakes with fractional Kelly and hard caps, outputs a standard bet
   card with ledger commands — and outputs PASS when there is no edge. Use it even for casual
@@ -26,6 +27,83 @@ Five beliefs drive every step:
 Companion skills: `sports-data-ingestion` (data), `wnba-betting` / `multi-sport-context` /
 `tennis-betting` / `mlb-betting` (sport knowledge), `odds-math`, `player-props`, `bet-red-team`, `bankroll-management`,
 `bet-tracking`, `live-betting` (games already in progress), `responsible-gambling`.
+
+## The daily routine: promos first
+
+**Why this order.** In our own DraftKings-vs-Kalshi scans of Oct 14-17, 2026 (476 main lines in
+college football, NFL, NHL, MLB and WNBA), the median DraftKings price was **4.4% worse** than the
+Kalshi exchange's fair price — the book's vig — and only 3 lines cleared the value bar. Where the
+two disagreed, DraftKings did tend to move toward Kalshi before kickoff, but by only about half of
+a gap that is usually under one point of probability, far short of the ~4% it costs. So the
+main-line scan is a source of fair prices and a PASS check, not a pick machine. For someone betting
+at DraftKings and FanDuel, the realistic value is promos: a 50% profit boost on a near-fair -110
+bet is worth about +18% EV (the average profit per $1 bet).
+
+Run Step 0 first. If the stop-loss is hit, skip promos entirely: a token is no reason to resume
+betting. Promo bets share the day's caps with every other bet; `boost` reads today's bets from the
+ledger, sizes against what is left and refuses on a stop-loss day.
+
+1. **Boosts and promos.**
+   - Find today's DraftKings/FanDuel tokens on public promo pages with WebFetch: Covers' daily
+     DraftKings promo page, CBS Sports' sportsbook promos page (long; read it with an offset),
+     FanDuel Research promo posts, and SportsBettingDime's daily boosted odds (its "flexible
+     boosts" table lists the DK/FD tokens). They give the boost %, eligible games, minimum odds
+     (DK/FD tokens: -200 or longer) and expiry. They never give the max wager, and many tokens
+     are targeted to some accounts only.
+   - Ask the user one question: which boosts, no-sweat or bonus bets they see in their apps today,
+     with the %, max wager and eligible games. Without an answer, give a conditional line ("If you
+     have the DraftKings 50% college-football boost: ...").
+   - Price the best use against the sharp fair price, never against the book's own price, and
+     only on what the token covers (its games, sport and expiry):
+     ```bash
+     python3 -m betlab kalshi scan --league ncaaf --date 20261017 --all > scan_ncaaf.json
+     python3 -m betlab boost --json scan_ncaaf.json --boost 50% --max-wager 25 \
+       --game "Ohio State @ Indiana" --before 2026-10-18T02:00-04:00            # liquid rows, the token's games
+     python3 -m betlab boost --p 0.5 --price -110 --boost 50% --market moneyline  # one bet
+     python3 -m betlab boost --json cands.json --kind nosweat --max-wager 25     # or --kind odds / bonus
+     ```
+     A scan feeds `boost` only when saved with `--all`, and its rows are judged at the bid end of
+     the Kalshi band, as the scan's own value rule is. A token for any game of a sport takes
+     `--sport ncaaf` instead of `--game`. DraftKings prices come from the scan (ESPN carries
+     DraftKings only); for a FanDuel token, ask the user for FanDuel's price on the top 2-3 candidates.
+   - The best use is usually a near-fair bet between about -150 and +200. A boost b adds about
+     b × P(lose) to a fair bet, so longer prices gain more — but DraftKings' cost against the
+     exchange grew on long shots in those scans (about 6% at +150 to +250, 12% beyond +250).
+   - Red-team it lightly: news and injuries, a second fair source where one exists, kickoff inside
+     the token's window. The boost leaves room for a 2-3 point error in the fair price, so it needs
+     no handicapping edge — and the card says so: "promo value, not a handicapping edge".
+   - Stakes use the usual Kelly and caps, then the token's max wager; the user's own per-bet cap
+     usually binds first. When nothing clears the bar, say "let it expire".
+   - A parlay or same-game-parlay token is priced on the joint probability (`parlay --corr`,
+     `slips check`) and, for same-game legs, the book's own SGP price from the app (it is well
+     under the product of the legs' prices); same-game legs without both are refused.
+2. **On NFL days, the anytime-TD fair board.**
+   ```bash
+   python3 -m betlab kalshi td --date 20261018 --boost 25% 50%
+   ```
+   Kalshi's 1+ touchdown ladders are its one liquid player market (Oct 2026: median ~1,600
+   contracts traded, 1¢ wide). Each liquid row gives the fair price, "bet only at" (the worst
+   DraftKings/FanDuel price that clears the 4% prop bar at the Kalshi bid) and the worst
+   *original* price worth taking with a 25% or 50% boost — never shorter than -200, since DK/FD
+   tokens need -200 or longer (a row showing -200 clears the bar at any price the token takes).
+   ESPN lists DraftKings' touchdown menu without prices, so the user checks the app and bets only
+   at those numbers or better.
+3. **The main-line scan** for each league on the slate:
+   ```bash
+   python3 -m betlab kalshi scan --league nfl --date 20261018      # ncaaf nhl mlb wnba nba too
+   ```
+   A row is value only when the quote is liquid (trading, at most 2¢ wide, at least 500 contracts
+   traded), the line is an exact Kalshi strike (not interpolated between two) **and** the
+   conservative end of the bid-ask band (`ev_low`) clears the bar. Expect an
+   empty value list; use the rows for fair prices and bet-only-at numbers. A value row still goes
+   through Steps 3-5 below.
+4. **Quiet-day pick and parlays as before** (see below). A token pick with value replaces the
+   quiet-day pick that day.
+
+Promos and responsible gambling: a promo is a reason to place a bet the user would place anyway,
+never to bet more. Never suggest a deposit, an extra bet, or a "bet $X to unlock" offer just to use
+a promo. "No sweat" is not risk-free: the refund is a bonus bet (worth about 65¢ per $1 in cash),
+not cash, and bonus bets that expire in 7 days are no reason to hurry.
 
 ## Step 0 — Setup (once per session)
 
@@ -52,6 +130,7 @@ Build a fair probability for each candidate, from the strongest source available
 | Source | When | How |
 |---|---|---|
 | Consensus no-vig across books (sharp-weighted) | always, if multi-book odds exist | `fetch odds`, `fetch value` |
+| Kalshi exchange mid (liquid quotes only) | main lines in NFL, college football, NHL, MLB, WNBA, NBA; NFL anytime TD | `kalshi scan`, `kalshi td` |
 | WNBA rating model + adjustments | WNBA games | `wnba predict` / `wnba price` |
 | Your margin/total view in points | any sport | `price game --mu M --sigma S ...` |
 | Prop projection | props | `prop ...` (see `player-props`) |
@@ -69,6 +148,9 @@ A candidate qualifies only if **all** hold:
 - You can state the **information edge** in one sentence: what you know, or price better, that
   the market hasn't absorbed (e.g. "opener 166.5 vs model 171.9 after the league's scoring jump;
   Pinnacle already moved to 168.5"). "Good team", "due", "public on the other side" alone fail.
+  A promo is a structural edge that counts: a profit boost or other promo that lifts a near-fair
+  bet above the bar (priced with `boost` against a sharp fair price, never a model-only number)
+  passes, stated as what it is ("50% boost on a fair -110: +18% EV").
 - Data is fresh (lines < 15 minutes old when you recommend; injury status current).
 - For a line that moved 3+ points or crossed the model, you found the reason.
 
@@ -142,6 +224,7 @@ python3 -m betlab quietday --json candidates.json    # [{label,p_win,price,marke
 - Write it in plain words, headed **Quiet-day pick — entertainment, not value**: the bet, book and
   price, the stake, what it costs on average ("about 1¢ per $1"), and the skip-if-worse price.
   Log it with `--tier entertainment` so the record that judges skill leaves it out.
+- On a day a promo has a use that clears the bar, the promo bet replaces the quiet-day pick.
 
 ## Step 7 — Log
 
@@ -151,6 +234,17 @@ python3 -m betlab ledger add --sport WNBA --event "NY @ ATL" --event-date 2026-1
   --selection "ATL -4.5" --line -4.5 --price -105 --stake 18 --book FanDuel --model-prob 0.53
 ```
 Remind the user to record the closing price (`ledger close`) — that is how skill gets measured.
+
+Promo bets are logged with `--tier promo`, so the review keeps them out of the record that judges
+picking and shows them as promo value on their own line. A boosted bet is logged at the boosted
+price with the original in `--price-before`; `ledger close` then measures its CLV on the original
+price, so record the close as for any bet. A bonus bet adds `--bonus` (a loss costs no cash). See
+`bet-tracking`:
+```bash
+python3 -m betlab ledger add --sport NCAAF --event "TCU @ Baylor" --event-date 2026-10-17 --market spread \
+  --selection "TCU +4.5" --line 4.5 --price +136 --price-before -110 --stake 5 --book DraftKings \
+  --model-prob 0.5 --market-prob 0.505 --tier promo --tags boost --notes "50% profit boost"
+```
 
 ## Hard rules (and why)
 

@@ -50,6 +50,29 @@ The review keeps them out of the record that judges skill (ROI, CLV, calibration
 shows them on their own line; drawdown and the stop-loss still count them, because the money is
 real.
 
+**Promo bets** (profit-boost tokens, odds boosts, no-sweat and bonus bets, `betting-analyst`) are
+logged with `--tier promo`. Their edge is the promo — a 50% boost on a fair -110 is worth about
++18% a bet — so the review keeps them out of the record that judges picking (ROI, CLV,
+calibration, verdict) and shows them as promo value on their own line; drawdown, the stop-loss
+and today's exposure still count them. Give the sharp fair probability (e.g. the Kalshi mid) as
+`--market-prob`.
+- **Boosted bet**: log it at the **boosted** price, which is what pays out, with the original
+  price in `--price-before` (the tier is then promo). `ledger close` measures its CLV on the
+  original price — the boost is promo value, not a better read of the game — so record the close
+  as for any bet:
+  ```bash
+  python3 -m betlab ledger add --sport NCAAF --event "TCU @ Baylor" --event-date 2026-10-17 \
+    --market spread --selection "TCU +4.5" --line 4.5 --price +136 --price-before -110 --stake 5 \
+    --book DraftKings --model-prob 0.5 --market-prob 0.505 --tier promo --tags boost \
+    --notes "50% profit boost"
+  python3 -m betlab ledger close --bet-id <id> --close-price -118 --close-other -102
+  ```
+- **No-sweat bet**: log it at its price with `--tier promo --tags nosweat` and the refund cap in
+  the notes. A loss is a real cash loss; the refund arrives as a bonus bet, logged on its own
+  when it is used.
+- **Bonus bet**: add `--bonus` (tier promo). The stake was never cash, so a loss records $0 and a
+  win records the winnings only; the review leaves bonus stakes out of the money staked.
+
 ## Reviews
 
 ```bash
@@ -65,8 +88,9 @@ Read them in this order:
 3. **ROI with its 95% CI** (bootstrap). If the CI spans 0, results are consistent with no edge.
    `bets_needed_to_confirm_current_roi` shows how far away proof is.
 4. **Calibration**: are your 55% bets winning ~55%? Brier *skill vs market* > 0 means your
-   probabilities beat the devigged market's on the same bets (raw Brier ≈ 0.25 is normal for
-   coin-flip bets and means nothing alone).
+   probabilities beat the devigged market's on the same bets — the ones with a closing or
+   `--market-prob` probability (`n_market`) — and raw Brier ≈ 0.25 is normal for coin-flip bets
+   and means nothing alone.
 5. **Risk**: max drawdown, current drawdown vs the stop-loss, longest losing streak.
 6. **Tilt**: average stake after losing days vs winning days; ratio > 1.25 is flagged.
 7. **Segments** (sport/market/book): only act on a segment with ≥ 100 bets *and* a CLV signal;
