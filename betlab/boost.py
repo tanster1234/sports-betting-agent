@@ -26,8 +26,8 @@ under the product of its legs): such a candidate needs the joint ``p_win`` (``be
 "Skip if worse than" prices round toward the better price, so the number shown clears the bar.
 
 Stakes come from the same fractional Kelly and caps as any other bet, on the boosted payout, and
-then the token's max wager.  A promo is a reason to place a bet you would place anyway, not to
-bet more: when nothing clears the value bar, let the token expire.
+then the token's max wager.  A promo justifies at most one normal-sized bet whose promo EV clears
+the bar, never a bigger stake or a bet beyond the caps: when nothing clears it, let the token expire.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ from .odds import (
     parse_price,
 )
 from .profile import DEFAULTS, min_ev_for, stake_limits
+from .report import exposure_keys
 
 KINDS = ("profit", "odds", "nosweat", "bonus")
 MIN_PRICE = -200        # DK/FD profit-boost tokens: total odds of -200 or longer
@@ -185,31 +186,41 @@ def from_scan_rows(rows: Sequence[dict], sport: Optional[str] = None, book: str 
     return out
 
 
-def _when(iso) -> Optional[datetime]:
+def _when(iso, zone=timezone.utc, end_of_day: bool = False) -> Optional[datetime]:
+    """An ISO time; one without an offset is read in ``zone``, and with ``end_of_day`` a date alone
+    means the end of that day (a token "expiring Oct 18" runs through Oct 18)."""
+    s = str(iso or "").strip()
     try:
-        t = datetime.fromisoformat(str(iso).strip().replace("Z", "+00:00"))
+        t = datetime.fromisoformat(s.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)      # no zone given: UTC
+    if end_of_day and len(s) == 10:
+        t = t.replace(hour=23, minute=59, second=59)
+    return t if t.tzinfo else t.replace(tzinfo=zone)
 
 
 def covered(candidates: Sequence[dict], games: Sequence[str] = (), sports: Sequence[str] = (),
-            before: Optional[str] = None) -> Tuple[List[dict], Dict[str, int]]:
+            before: Optional[str] = None, tz: str = "America/New_York") -> Tuple[List[dict], Dict[str, int]]:
     """The candidates a promo covers: most tokens name their games, a sport and an expiry.
 
-    ``games``: a candidate's game must contain one of these (case, accents and 'St'/'State'
-    ignored: 'Ohio State @ Indiana' matches 'Ohio St @ Indiana'); ``sports``: one of these sports;
-    ``before``: the token's expiry (ISO; UTC without a zone), so the game must start by then.
-    Returns (kept, {reason: number dropped}).
+    ``games``: a candidate's game must be one of these, both teams in either order, written with
+    '@', 'at', 'vs' or ' - ' (case, accents and 'St'/'State' ignored: 'Ohio State vs Indiana'
+    matches 'Ohio St @ Indiana'); a single team matches its games only ('Texas' is not North
+    Texas).  ``sports``: one of these sports.  ``before``: the token's expiry (ISO), so the game
+    must start by then; a time without an offset is read in ``tz`` and a date alone means the end
+    of that day.  Returns (kept, {reason: number dropped}).
     """
-    from .kalshi import norm  # kalshi imports this module, so import late
-    want = [norm(g) for g in games if norm(g)]
+    from .kalshi import same_game  # kalshi imports this module, so import late
+    from .report import _zone
+    zone = _zone(tz)
+    want = [g for g in games if str(g or "").strip()]
     sport_set = {str(s).lower() for s in sports}
     expiry = None
     if before:
-        expiry = _when(before)
+        expiry = _when(before, zone, end_of_day=True)
         if expiry is None:
-            raise ValueError(f"cannot read the expiry {before!r}; use ISO, e.g. 2026-10-18T02:00-04:00")
+            raise ValueError(f"cannot read the expiry {before!r}; use ISO, e.g. 2026-10-18T02:00-04:00 "
+                             f"(without an offset it is read in {tz}; a date alone means the end of that day)")
     kept: List[dict] = []
     dropped: Dict[str, int] = {}
 
@@ -217,13 +228,13 @@ def covered(candidates: Sequence[dict], games: Sequence[str] = (), sports: Seque
         dropped[reason] = dropped.get(reason, 0) + 1
 
     for c in candidates:
-        if want and not any(w in norm(c.get("game")) for w in want):
+        if want and not any(same_game(w, c.get("game")) for w in want):
             drop("not one of the promo's games")
         elif sport_set and str(c.get("sport") or "").lower() not in sport_set:
             drop("not the promo's sport")
-        elif expiry is not None and _when(c.get("start") or "") is None:
+        elif expiry is not None and _when(c.get("start"), zone) is None:
             drop("no start time to check against the expiry")
-        elif expiry is not None and _when(c["start"]) > expiry:
+        elif expiry is not None and _when(c["start"], zone) > expiry:
             drop("starts after the promo expires")
         else:
             kept.append(c)
@@ -310,8 +321,9 @@ def _worst_price(kind: str, p: float, pp: float, min_ev: float, boost: Optional[
     return None
 
 
-def _evaluate(c: dict, q: dict, kind: str, boost: Optional[float], conversion: float, prof: dict) -> dict:
-    """The promo's economics for one candidate (no stake yet)."""
+def _evaluate(c: dict, q: dict, kind: str, boost: Optional[float], conversion: float, prof: dict,
+              floor_d: Optional[float] = None) -> dict:
+    """The promo's economics for one candidate (no stake yet); ``floor_d``: the promo's minimum odds."""
     p, pp, d = q["p_win"], q["p_push"], q["decimal"]
     base: Optional[float] = d
     if kind == "profit":
@@ -354,6 +366,8 @@ def _evaluate(c: dict, q: dict, kind: str, boost: Optional[float], conversion: f
     row["min_ev_pct"] = round(100 * bar, 2)
     row["value"] = promo > 0 if kind == "bonus" else promo >= bar
     worst = _worst_price(kind, p, pp, bar, boost, conversion)
+    if worst is not None and floor_d is not None:
+        worst = max(worst, floor_d)              # a shorter price than the promo's minimum cannot take it
     if worst is not None:
         row["skip_if_boosted_worse_than" if kind == "odds" else "skip_if_base_worse_than"] = _american_at_least(worst)
     row.update({"_p": p, "_pp": pp, "_promo": promo, "_paid": paid, "_placed": d, "_n": q["n_legs"],
@@ -364,6 +378,7 @@ def _evaluate(c: dict, q: dict, kind: str, boost: Optional[float], conversion: f
 def _size(row: dict, kind: str, conversion: float, prof: dict, bank: float, max_wager: Optional[float],
           exposed: Optional[Dict[str, float]]) -> dict:
     """Stake for a value row: fractional Kelly on the promo payout, the profile caps, then the max wager."""
+    from .kalshi import game_key  # kalshi imports this module, so import late
     limits = stake_limits(prof)
     step = limits.round_to if limits.round_to > 0 else 0.01
     p, pp = row["_p"], row["_pp"]
@@ -382,8 +397,8 @@ def _size(row: dict, kind: str, conversion: float, prof: dict, bank: float, max_
             dec = 1.0 + (row["_paid"] - 1.0) / scale
         cand = {"label": row.get("label"), "p_win": p, "p_push": pp, "decimal": dec,
                 "kelly_multiplier": float(mult) / scale}
-        if row.get("game"):
-            cand["game"] = row["game"]
+        if game_key(row.get("game")):
+            cand["game"] = game_key(row["game"])         # matches the ledger's 'San Jose St at UTEP' too
         if row.get("sport"):
             cand["sport"] = str(row["sport"]).upper()     # exposure keys use the ledger's 'NCAAF'
         plan = stake_plan([cand], limits, exposed)[0]
@@ -479,12 +494,13 @@ def rank_for_token(candidates: Sequence[dict], boost: Optional[float], profile: 
     prof["bankroll"] = bank
     floor_d = None if min_price is None else parse_price(min_price)
     min_p = BONUS_MIN_P if (min_p_win is None and kind == "bonus") else min_p_win
+    exposed = exposure_keys(exposed)          # one game or sport however it is written
     rows: List[dict] = []
     ineligible: List[dict] = []
     for i, c in enumerate(candidates):
         label = c.get("label") or f"bet{i + 1}"
         try:
-            row = _evaluate({**c, "label": label}, _priced(c), kind, boost, c_val, prof)
+            row = _evaluate({**c, "label": label}, _priced(c), kind, boost, c_val, prof, floor_d)
         except (ValueError, TypeError) as exc:          # OddsError is a ValueError
             ineligible.append({"label": label, "reason": str(exc)})
             continue

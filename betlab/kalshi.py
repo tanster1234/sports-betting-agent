@@ -50,6 +50,7 @@ from .odds import (
     format_american,
     format_american_at_least,
     min_price_for_ev,
+    parse_price,
 )
 from .profile import min_ev_for
 
@@ -126,6 +127,34 @@ def norm(name) -> str:
     s = re.sub(r"[^a-z0-9]+", " ", s)
     s = re.sub(r"\bst\b", "state", s)
     return " ".join(w for w in s.split() if w not in ("university", "the"))
+
+
+_GAME_SEP = re.compile(r"\s*@\s*|\s+(?:at|vs\.?|v\.?)\s+|\s+-\s+", re.I)
+
+
+def game_sides(game) -> List[str]:
+    """The two teams a game label names, each through ``norm``: 'San José St @ UTEP', 'San Jose State
+    at UTEP' and 'UTEP vs San Jose St.' give the same pair.  A label without two sides gives itself."""
+    whole = norm(game)
+    sides = [norm(s) for s in _GAME_SEP.split(str(game or ""))]
+    sides = [s for s in sides if s]
+    return sides if len(sides) == 2 else ([whole] if whole else [])
+
+
+def game_key(game) -> str:
+    """One key per game however it is written ('TCU @ Baylor', 'Baylor vs TCU' -> 'baylor vs tcu'):
+    the two teams in sorted order, for exposure keys that must match across sources."""
+    return " vs ".join(sorted(game_sides(game)))
+
+
+def same_game(want, game) -> bool:
+    """True when ``game`` is the game ``want`` names: the same two teams in either order, accents,
+    case and St/State ignored.  A one-team ``want`` ('Indiana') matches a game with that team on
+    either side, never one whose name only contains it ('North Texas' for 'Texas')."""
+    w, g = game_sides(want), game_sides(game)
+    if not w or not g:
+        return False
+    return sorted(w) == sorted(g) if len(w) == 2 else w[0] in g
 
 
 _TEAM_KEYS = ("location", "shortDisplayName", "displayName", "name", "abbreviation")
@@ -753,7 +782,7 @@ def td_board(td_markets: Iterable[dict], profile: dict, boosts: Sequence[float] 
     from there on the price clears the bar and the token applies.  None drops the floor.
     """
     bar = min_ev_for(profile, "prop")
-    floor_d = american_to_decimal(min_price) if min_price is not None else None
+    floor_d = parse_price(min_price) if min_price is not None else None       # American or decimal
     rows: List[dict] = []
     skipped = 0
     for m in td_markets:
@@ -777,7 +806,8 @@ def td_board(td_markets: Iterable[dict], profile: dict, boosts: Sequence[float] 
             "boosted": {f"{100 * b:g}%": _boosted_at(lo, b, bar, floor_d) if d_min else None for b in boosts},
         })
     rows.sort(key=lambda r: (r["occurrence"] or "", r["game"], -r["p_mid"], r["player"]))
-    floor = "" if floor_d is None else f"; never shorter than {format_american(min_price)}, the token's minimum odds"
+    floor = ("" if floor_d is None else
+             f"; never shorter than {format_american(decimal_to_american(floor_d))}, the token's minimum odds")
     return {"min_ev": bar, "boosts": list(boosts), "rows": rows, "skipped_no_quote": skipped,
             "rules": {"liquid": f"width <= {max_width:g} and volume >= {min_volume:g}",
                       "bet_only_at": "worst price with EV >= min_ev at p_low (the Kalshi bid)",

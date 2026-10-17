@@ -753,6 +753,9 @@ def test_cli_td_board_offline(capsys):
     assert hub["boosted"] == {"25%": "-111", "50%": "-133"}
     code, every = _cli(capsys, "kalshi", "td", "--date", "20261018", "--markets-json", td_file, "--all")
     assert code == 0 and len(every["rows"]) == 23 and "rows_total" not in every
+    # the token's minimum odds in decimal, as boost takes it: 1.5 is -200
+    code, dec = _cli(capsys, "kalshi", "td", "--date", "20261018", "--markets-json", td_file, "--min-price", "1.5")
+    assert code == 0 and dec["rows"] == out["rows"] and "never shorter than -200" in dec["rules"]["boosted"]
 
 
 def test_cli_scan_offline(capsys):
@@ -760,6 +763,8 @@ def test_cli_scan_offline(capsys):
     assert code == 0 and out["league"] == "ncaaf" and out["rows_total"] == 18 and len(out["rows"]) == 3
     assert out["value"] == [] and out["unmatched"] == []                 # DraftKings' margin: no value
     assert out["rows"][0]["label"] == "Notre Dame ML" and out["rows"][0]["hours_to_start"] == 5.4
+    code, every = _scan_cli(capsys, "--top", "0")                         # 0 = all, as in boost
+    assert code == 0 and len(every["rows"]) == every["rows_total"] == 18
 
 
 def test_cli_scan_output_feeds_boost(capsys, tmp_path):
@@ -770,18 +775,22 @@ def test_cli_scan_output_feeds_boost(capsys, tmp_path):
     code, out = _cli(capsys, "boost", "--json", str(f), "--boost", "50%", "--bankroll", "175.98", "--top", "0",
                      "--ledger", empty)
     best = out["best"]
-    assert code == 0 and best["label"] == "Over 46.5" and best["boosted_american"] == "+130"
+    assert code == 0 and best["label"] == "TCU +4.5" and best["boosted_american"] == "+136"
     assert best["stake"] == 5.0 and best["sport"] == "ncaaf"
     # judged at the bid end of the band (p_low), as the scan's value rule and the TD board are
-    assert best["p_win"] == 0.52 and best["p_mid"] == 0.525 and best["fair_source"].startswith("Kalshi bid side")
-    tcu = next(r for r in out["ranked"] if r["label"] == "TCU +4.5")
-    assert tcu["p_win"] == 0.5 and tcu["skip_if_base_worse_than"] == "-144"           # -147 at the mid
-    assert len(out["ranked"]) + len(out["below_bar"]) + len(out["ineligible"]) == 18
+    assert best["p_win"] == 0.5 and best["p_mid"] == 0.505 and best["fair_source"].startswith("Kalshi bid side")
+    assert best["skip_if_base_worse_than"] == "-144"                                  # -147 at the mid
+    # the scan's own rule: a line between two strikes gets a fair price, never a bet (Over/Under 46.5)
+    interp = "line between two Kalshi strikes (interpolated)"
+    assert out["filtered_out"] == {interp: 2}
+    assert not any(r["label"].endswith("46.5") for k in ("ranked", "below_bar", "ineligible") for r in out[k])
+    assert len(out["ranked"]) + len(out["below_bar"]) + len(out["ineligible"]) == 16
     assert {r["label"] for r in out["ineligible"]} == {"Notre Dame ML", "San José St ML", "Baylor ML"}  # < -200
     # the token covers one game: the best use is on that game, whatever pays more elsewhere
     code, one = _cli(capsys, "boost", "--json", str(f), "--boost", "50%", "--bankroll", "175.98", "--ledger", empty,
-                     "--game", "TCU @ Baylor")
-    assert one["best"]["game"] == "TCU @ Baylor" and one["filtered_out"] == {"not one of the promo's games": 12}
+                     "--game", "Baylor vs TCU")                                  # either order, 'vs' or '@'
+    assert one["best"]["game"] == "TCU @ Baylor"
+    assert one["filtered_out"] == {interp: 2, "not one of the promo's games": 10}
     # a thin quote is not a fair price: only liquid rows become candidates
     code, thin = _scan_cli(capsys, "--all", "--min-volume", "200000")
     f.write_text(json.dumps(thin))

@@ -17,15 +17,16 @@ adult user to act on — Claude never places bets.
   (profile `quiet_day_pick`), a PASS day may add one **quiet-day pick**: the single bet closest to
   the sharp fair price, labelled "entertainment, not value", at a small fixed stake
   (`python3 -m betlab quietday`), logged with `--tier entertainment`.
-- **Expect main lines to PASS; promos are the realistic edge.** DraftKings main lines (measured
-  Oct 2026) usually sit about 4% under the sharp exchange price (the book's vig), and the gap
-  between book and exchange predicts too little line movement to beat that, so a main-line scan
+- **Expect main lines to PASS; promos are the realistic edge.** DraftKings main lines carry the
+  book's margin (a few percent) against the sharp exchange price, so a main-line scan
   (`python3 -m betlab kalshi scan`) will usually PASS. A sportsbook profit boost or other promo
   (odds boost, no-sweat bet, bonus bet) that lifts a near-fair bet above the EV bar counts as the
   stated edge — a structural one, not a handicapping one. Price it against the sharp fair price
-  with `python3 -m betlab boost`, size it with the usual Kelly + caps, log it with `--tier promo`
-  (kept out of the skill record), and let the token expire when nothing clears the bar: a promo
-  is a reason to place a bet, never to bet more, and never on a stop-loss day.
+  with `python3 -m betlab boost`, log it with `--tier promo` (kept out of the skill record), and
+  let the token expire when nothing clears the bar. The rule: a promo the user already has can
+  justify at most one normal-sized bet per promo, whose promo-adjusted EV clears the bar, within
+  the usual Kelly and caps. Never raise a stake to max out a token, never add bets beyond the
+  caps, never suggest a deposit or a qualifying "bet $X to get $Y" offer, never on a stop-loss day.
 - **Size with fractional Kelly + caps** (`python3 -m betlab stake`), never by confidence tiers.
 - **Use current data** with timestamps (DraftKings lines from ESPN, sharp prices from the Kalshi
   exchange via `python3 -m betlab kalshi`); if live fetches are blocked (sandbox network policy),

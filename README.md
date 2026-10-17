@@ -70,14 +70,14 @@ resolves everywhere) and copy or symlink `.claude/skills/*` into `~/.claude/skil
 
 | Skill | Triggers on | What it does |
 |---|---|---|
-| [`betting-analyst`](.claude/skills/betting-analyst/SKILL.md) | "what should I bet", picks, "is this line good" | 7-step pipeline with gates: data → fair price → blended EV + information edge → red team → Kelly + caps → card → ledger |
+| [`betting-analyst`](.claude/skills/betting-analyst/SKILL.md) | "what should I bet", picks, "is this line good", "how should I use my boost" | promos first: boost tokens, no-sweat and bonus bets priced against the Kalshi fair price; then the 7-step pipeline with gates: data → fair price → blended EV + information edge → red team → Kelly + caps → card → ledger |
 | [`wnba-betting`](.claude/skills/wnba-betting/SKILL.md) | anything WNBA | calibrated numbers, model workflow, injury adjustments, playoffs/series, props, 2026 league snapshot |
 | [`tennis-betting`](.claude/skills/tennis-betting/SKILL.md) | anything tennis, "over 22.5 games", "+3.5 games", live tennis | exact point→game→set→match model priced from the sharp moneyline: totals, handicaps, set betting, live; DK/FD scan; surface Elo |
 | [`mlb-betting`](.claude/skills/mlb-betting/SKILL.md) | anything baseball, "-1.5", "NRFI", "F5 under", team totals | exact half-inning model priced from the sharp moneyline + total: run lines, alt totals, team totals, F5, first inning; DK/FD scan; probable pitchers and bullpen workload |
 | [`multi-sport-context`](.claude/skills/multi-sport-context/SKILL.md) | NBA / NFL / MLB / NHL / NCAAF / NCAAB | corrected sport parameters, pricing per sport, red flags |
 | [`odds-math`](.claude/skills/odds-math/SKILL.md) | any betting number | command cookbook + common-formula corrections |
 | [`player-props`](.claude/skills/player-props/SKILL.md) | props, SGPs | minutes × rate projections, WNBA dispersion, market-implied mean, correlation |
-| [`sports-data-ingestion`](.claude/skills/sports-data-ingestion/SKILL.md) | odds, injuries, schedules | ESPN + The Odds API fetchers, value scan, WebSearch fallback, freshness rules |
+| [`sports-data-ingestion`](.claude/skills/sports-data-ingestion/SKILL.md) | odds, injuries, schedules | ESPN + The Odds API fetchers, Kalshi exchange prices (no key), value scan, WebSearch fallback, freshness rules |
 | [`bet-red-team`](.claude/skills/bet-red-team/SKILL.md) | before any bet; "lock" | market-knows test, bias checklist, devil's-advocate subagent |
 | [`bankroll-management`](.claude/skills/bankroll-management/SKILL.md) | stakes, units, drawdowns | fractional Kelly + caps, stop-loss, simulated drawdowns |
 | [`bet-tracking`](.claude/skills/bet-tracking/SKILL.md) | logging, "how am I doing" | hash-chained ledger, CLV capture, significance-aware reviews |

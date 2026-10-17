@@ -51,8 +51,8 @@ shows them on their own line; drawdown and the stop-loss still count them, becau
 real.
 
 **Promo bets** (profit-boost tokens, odds boosts, no-sweat and bonus bets, `betting-analyst`) are
-logged with `--tier promo`. Their edge is the promo — a 50% boost on a fair -110 is worth about
-+18% a bet — so the review keeps them out of the record that judges picking (ROI, CLV,
+logged with `--tier promo`. Their edge is the promo — a 50% boost on -110 at a fair 50% (+100) is
+worth about +18% a bet — so the review keeps them out of the record that judges picking (ROI, CLV,
 calibration, verdict) and shows them as promo value on their own line; drawdown, the stop-loss
 and today's exposure still count them. Give the sharp fair probability (e.g. the Kalshi mid) as
 `--market-prob`.
@@ -71,7 +71,8 @@ and today's exposure still count them. Give the sharp fair probability (e.g. the
   the notes. A loss is a real cash loss; the refund arrives as a bonus bet, logged on its own
   when it is used.
 - **Bonus bet**: add `--bonus` (tier promo). The stake was never cash, so a loss records $0 and a
-  win records the winnings only; the review leaves bonus stakes out of the money staked.
+  win records the winnings only; the review leaves bonus stakes out of the money staked and
+  bonus winnings out of the ROI (they show in P&L and as `bonus_pnl`).
 
 ## Reviews
 
@@ -88,9 +89,11 @@ Read them in this order:
 3. **ROI with its 95% CI** (bootstrap). If the CI spans 0, results are consistent with no edge.
    `bets_needed_to_confirm_current_roi` shows how far away proof is.
 4. **Calibration**: are your 55% bets winning ~55%? Brier *skill vs market* > 0 means your
-   probabilities beat the devigged market's on the same bets — the ones with a closing or
-   `--market-prob` probability (`n_market`) — and raw Brier ≈ 0.25 is normal for coin-flip bets
-   and means nothing alone.
+   probabilities beat the devigged market's on the same bets — the `n_market` bets with a closing
+   or `--market-prob` probability. Compare `brier_model_on_market_bets` with `brier_market` (same
+   bets); `brier_model` covers every bet. A close at a different number (the line moved) prices a
+   different bet, so those bets use the `--market-prob` from placement. Raw Brier ≈ 0.25 is normal
+   for coin-flip bets and means nothing alone.
 5. **Risk**: max drawdown, current drawdown vs the stop-loss, longest losing streak.
 6. **Tilt**: average stake after losing days vs winning days; ratio > 1.25 is flagged.
 7. **Segments** (sport/market/book): only act on a segment with ≥ 100 bets *and* a CLV signal;

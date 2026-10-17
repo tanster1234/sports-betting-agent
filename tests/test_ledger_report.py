@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -121,6 +121,10 @@ def test_boosted_bet_measures_clv_on_the_price_before_the_boost(ledger):
     assert ledger.bets()[0]["pnl"] == 27.2                         # $20 paid at the boosted +136
     with pytest.raises(LedgerError, match="tier promo"):
         _place(ledger, price=136, price_before=-110, tier="B")
+    # swapped prices would pay the unboosted -110 and book the boost as +18% CLV
+    for before in (136, -110):
+        with pytest.raises(LedgerError, match="price_before must be the worse"):
+            _place(ledger, price=-110, price_before=before)
 
 
 def test_bonus_bet_loss_costs_no_cash(ledger):
@@ -207,6 +211,20 @@ def test_market_brier_uses_the_bets_that_have_one():
     br = brier_scores(rows)
     assert br["n"] == 101 and br["n_market"] == 100
     assert br["brier_market"] == full["brier_market"] and br["brier_skill_vs_market"] == full["brier_skill_vs_market"]
+    # the model's Brier on the same bets as the market's is shown next to it
+    small = brier_scores([dict(rows[0], model_prob=0.9, close_fair_prob=None, market_prob=None, status="win")] * 2
+                         + [dict(rows[0], model_prob=0.5, close_fair_prob=0.5, status="loss"),
+                            dict(rows[0], model_prob=0.4, close_fair_prob=0.5, status="win")])
+    assert small["brier_model"] == 0.1575 and small["brier_model_on_market_bets"] == 0.305
+    assert small["brier_market"] == 0.25 and small["brier_skill_vs_market"] == round(1 - 0.305 / 0.25, 4)
+
+
+def test_market_brier_ignores_a_close_at_another_number():
+    """-3.5 closing at -6.5: the close prices -6.5 covering, not the bet; use the probability at placement."""
+    bet = dict(_bets(1, 0, prob=0.55)[0], line=-3.5, market_prob=0.52)
+    assert brier_scores([dict(bet, close_line=-6.5, close_fair_prob=0.62)])["brier_market"] == round(0.48 ** 2, 4)
+    assert brier_scores([dict(bet, close_line=-3.5, close_fair_prob=0.62)])["brier_market"] == round(0.38 ** 2, 4)
+    assert brier_scores([dict(bet, close_fair_prob=0.62)])["brier_market"] == round(0.38 ** 2, 4)   # no close line
 
 
 def test_promo_bets_stay_out_of_the_skill_record():
@@ -226,6 +244,17 @@ def test_promo_bets_stay_out_of_the_skill_record():
     assert "**Promo bets**" in render_markdown(rep)
 
 
+def test_promo_roi_is_on_cash_bets_only():
+    """Bonus-bet winnings are real money in pnl, but there was no cash stake to return them on."""
+    bonus = [dict(_bets(1, 0)[0], tier="promo", bonus=True, stake=10.0, pnl=10.0) for _ in range(5)]
+    push = dict(_bets(0, 1)[0], tier="promo", status="push", stake=5.0, pnl=0.0)
+    p = performance_report(bonus + [push])["promo"]
+    assert p["staked"] == 5.0 and p["pnl"] == 50.0 and p["roi_pct"] == 0.0           # not 1000%
+    assert p["bonus_staked"] == 50.0 and p["bonus_pnl"] == 50.0
+    only_bonus = performance_report(bonus)["promo"]
+    assert only_bonus["roi_pct"] is None and only_bonus["bonus_pnl"] == 50.0
+
+
 def test_todays_exposure_and_stop_loss():
     prof = dict(DEFAULTS, bankroll=200.0)
     today = date(2026, 10, 17)
@@ -236,15 +265,63 @@ def test_todays_exposure_and_stop_loss():
             {"status": "loss", "stake": 2.0, "pnl": -2.0, "sport": "NCAAF", "event": "ND @ BYU", "bonus": True,
              "placed_at": "2026-10-17T15:00:00+00:00", "settled_at": "2026-10-17T20:00:00+00:00"},
             {"status": "void", "stake": 9.0, "sport": "NCAAF", "event": "X @ Y", "placed_at": "2026-10-17T15:00:00+00:00"}]
+    # one key per game however it is written, so the ledger's name and a scan's label meet
     assert todays_exposure(bets, 200.0, today=today) == {"__day__": 0.03, "sport:NCAAF": 0.03,
-                                                         "game:TCU @ Baylor": 0.03, "game:CAR @ PHI": 0.02}
-    assert stop_loss_hit(bets, prof, today=today) is None
+                                                         "game:baylor vs tcu": 0.03, "game:car vs phi": 0.02}
+    noon = datetime(2026, 10, 17, 16, 0, tzinfo=timezone.utc)
+    assert stop_loss_hit(bets, prof, now=noon) is None
     lost = bets + [{"status": "loss", "stake": 10.0, "pnl": -10.0, "placed_at": "2026-10-17T15:00:00+00:00",
                     "settled_at": "2026-10-17T23:30:00+00:00"}]                     # 7:30 PM ET: today
-    assert "daily stop-loss" in stop_loss_hit(lost, prof, today=today)
-    assert stop_loss_hit(lost, prof, today=date(2026, 10, 18)) is None
-    deep = [{"status": "loss", "stake": 45.0, "pnl": -45.0, "settled_at": "2026-10-01T20:00:00+00:00"}]
-    assert "Drawdown 22.5% >= stop-loss 20%" in stop_loss_hit(deep, prof, today=today)
+    assert "daily stop-loss" in stop_loss_hit(lost, prof, now=noon)
+    assert stop_loss_hit(lost, prof, now=noon + timedelta(days=1)) is None
+    # bankroll 200 now after losing 50: the peak was 250, a 20% fall, so pause 48 h from the settlement
+    deep = [{"status": "loss", "stake": 50.0, "pnl": -50.0, "settled_at": "2026-10-01T20:00:00+00:00"}]
+    msg = stop_loss_hit(deep, prof, now=datetime(2026, 10, 2, 12, tzinfo=timezone.utc))
+    assert "Drawdown 20.0% >= stop-loss 20%" in msg and "pause until Oct 03 16:00" in msg      # ET
+    assert stop_loss_hit(deep, prof, now=datetime(2026, 10, 3, 21, tzinfo=timezone.utc)) is None   # 48 h on
+    assert stop_loss_hit(deep, prof, now=noon) is None
+
+
+def test_exposure_keys_meet_across_spellings():
+    from betlab.report import exposure_keys
+    out = exposure_keys({"game:San José St @ UTEP": 0.02, "sport:ncaaf": 0.02, "__day__": 0.02},
+                        {"game:San Jose State at UTEP": 0.01, "sport:NCAAF": 0.01})
+    assert out == {"game:san jose state vs utep": 0.03, "sport:NCAAF": 0.03, "__day__": 0.02}
+    assert exposure_keys(out) == out                                      # idempotent
+
+
+def test_drawdown_stop_runs_back_from_the_current_bankroll():
+    """+500 then -300: the bankroll went 1000 -> 1500 -> 1200, 20% off its peak, however it is given."""
+    bets = [{"status": "win", "stake": 100.0, "pnl": 500.0, "settled_at": "2026-10-05T20:00:00+00:00"},
+            {"status": "loss", "stake": 300.0, "pnl": -300.0, "settled_at": "2026-10-15T20:00:00+00:00"}]
+    now = datetime(2026, 10, 16, 12, tzinfo=timezone.utc)
+    current = dict(DEFAULTS, bankroll=1200.0)                              # recalibrated to today's figure
+    assert "Drawdown 20.0%" in stop_loss_hit(bets, current, now=now)
+    assert "Drawdown 20.0%" in stop_loss_hit(bets, dict(DEFAULTS, bankroll=1000.0), bankroll=1200, now=now)
+    # a profile still at the old starting figure errs toward stopping, not away from it
+    assert "Drawdown 23.08%" in stop_loss_hit(bets, dict(DEFAULTS, bankroll=1000.0), now=now)
+    # after the pause the peak restarts where the stop fired: a further 20% fall stops again
+    more = bets + [{"status": "loss", "stake": 100.0, "pnl": -100.0, "settled_at": "2026-10-18T20:00:00+00:00"}]
+    later = datetime(2026, 10, 19, 12, tzinfo=timezone.utc)
+    assert stop_loss_hit(more, dict(current, bankroll=1100.0), now=later) is None      # 8.3% from 1200
+    deeper = more + [{"status": "loss", "stake": 200.0, "pnl": -200.0, "settled_at": "2026-10-18T22:00:00+00:00"}]
+    assert "Drawdown 25.0%" in stop_loss_hit(deeper, dict(current, bankroll=900.0), now=later)
+
+
+def test_daily_stop_counts_losses_on_the_day_of_the_game():
+    prof = dict(DEFAULTS, bankroll=1200.0)
+    oct17 = datetime(2026, 10, 17, 16, tzinfo=timezone.utc)
+    # last night's game, settled this morning: yesterday's loss, not today's
+    last_night = [{"status": "loss", "stake": 60.0, "pnl": -60.0, "event_date": "2026-10-16",
+                   "placed_at": "2026-10-16T20:00:00+00:00", "settled_at": "2026-10-17T13:00:00+00:00"}]
+    assert stop_loss_hit(last_night, prof, now=oct17) is None
+    # today's game, settled tomorrow morning: Oct 17's loss, so it does not stop Oct 18
+    tonight = [dict(last_night[0], event_date="2026-10-17", settled_at="2026-10-18T13:00:00+00:00")]
+    assert "daily stop-loss" in stop_loss_hit(tonight, prof, now=oct17 + timedelta(hours=7))    # 7 PM ET Oct 17
+    assert stop_loss_hit(tonight, prof, now=oct17 + timedelta(days=1)) is None
+    # no game date: the day it was placed
+    placed = [{k: v for k, v in tonight[0].items() if k != "event_date"}]
+    assert stop_loss_hit(placed, prof, now=datetime(2026, 10, 16, 22, tzinfo=timezone.utc)) is not None
 
 
 def test_drawdown_and_streak():

@@ -65,12 +65,12 @@ errors; keep any hand-written calls just as slow.
   start nearest kickoff. Kalshi's event time is about the start plus 3 hours; MLB tickers also
   carry the Eastern start (`26JUL041835` = 6:35 PM), which keeps the two games of a doubleheader
   apart. The TD board counts a betting day to 4 AM Eastern (Monday Night Football stays on Monday).
-- **Liquidity** (sweep of Oct 17, 2026). Liquid: NFL moneylines and the main spread/total strikes
-  (1¢ wide), the big college games, and NFL anytime-TD 1+ rungs (median ~1,600 contracts traded,
-  298 of 307 rungs within 3¢). Thin: team totals (median 15-26 contracts), halves and quarters
-  (median 0-2), yardage and receptions ladders (median 13-133, 2-3¢ wide), small college games
-  (college moneylines: median 10¢ wide across all 272 events), most NBA/WNBA props. There are no
-  college player props at all.
+- **Liquidity** (a sweep run here on Oct 17, 2026; not bundled, so a snapshot to check, not
+  numbers to quote). Usually liquid: NFL moneylines and the main spread/total strikes, the big
+  college games, and NFL anytime-TD 1+ rungs (in the bundled TD board of Oct 18, 2026, 21 of 23
+  rungs are 1-2¢ wide). Usually thin: team totals, halves and quarters, yardage and receptions
+  ladders, small college games, most NBA/WNBA props; there were no college player props. Every
+  row reports its own width and volume — judge each quote by those, not by its market type.
 - **When a quote counts.** Only a trading market at most 2¢ wide with at least 500 contracts
   traded is a fair price; show others but never call them value. Judge a book price at the
   conservative end of the bid-ask band (`ev_low`), not only the mid. Between strikes, the scanner

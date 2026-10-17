@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from . import clv as clv_mod
 from . import odds as O
@@ -49,6 +49,14 @@ def _default(o):
 
 def _r(x, n=4):
     return None if x is None else round(float(x), n)
+
+
+def _count(text) -> int:
+    """argparse type: a whole number, 0 or more."""
+    n = int(text)
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {n}")
+    return n
 
 
 # ---------------------------------------------------------------------------
@@ -108,8 +116,15 @@ def cmd_kelly(a):
     return out
 
 
+def _exposed(a, bets: List[dict], bank: float, tz: str) -> Dict[str, float]:
+    """Today's exposure: the ledger's bets plus ``--exposed`` (bets on the same card not yet logged)."""
+    from .report import exposure_keys, todays_exposure
+    return exposure_keys(todays_exposure(bets, bank, tz), json.loads(a.exposed) if a.exposed else None)
+
+
 def cmd_stake(a):
-    prof = load_profile(a.profile)
+    from .kalshi import game_key
+    L, prof = _ledger(a)
     if a.bankroll:
         prof["bankroll"] = a.bankroll
     raw = sys.stdin.read() if a.json == "-" else open(a.json).read()
@@ -119,10 +134,13 @@ def cmd_stake(a):
             c["decimal"] = O.parse_price(c["price"])
         if str(c.get("market", "")).lower() == "prop" and "kelly_multiplier" not in c:
             c["kelly_multiplier"] = prof["prop_kelly_multiplier"]
-    plan = stake_plan(cands, stake_limits(prof), a.exposed and json.loads(a.exposed))
+    exposed = _exposed(a, L.bets(), prof["bankroll"], prof.get("timezone") or "America/New_York")
+    keyed = [{**c, **({"game": game_key(c["game"])} if game_key(c.get("game")) else {}),
+              **({"sport": str(c["sport"]).upper()} if c.get("sport") else {})} for c in cands]
+    plan = stake_plan(keyed, stake_limits(prof), exposed)
     return {"bankroll": prof["bankroll"], "unit": unit_size(prof), "profile": prof["_source"],
             "plan": [d.as_dict() for d in plan],
-            "total_stake": round(sum(d.stake for d in plan), 2)}
+            "total_stake": round(sum(d.stake for d in plan), 2), "exposed_today": exposed}
 
 
 def cmd_price(a):
@@ -283,25 +301,37 @@ def cmd_quietday(a):
 _SHAPES = ("a list of candidates, a `kalshi scan` output, or {rows: [...]} from a book-vs-exchange scan")
 
 
-def _boost_candidates(data) -> List[dict]:
-    """Candidates from a list, a ``kalshi scan`` output (liquid rows only) or a scan's {rows: [...]}."""
+def _boost_candidates(data) -> Tuple[List[dict], Dict[str, int]]:
+    """Candidates from a list, a ``kalshi scan`` output or a scan's {rows: [...]}, and the scan rows
+    left out: a thin quote, or a line interpolated between strikes, is not a fair price to bet on."""
     from . import boost as B
     from . import kalshi
     if isinstance(data, list):
-        return data
+        return data, {}
     if not (isinstance(data, dict) and isinstance(data.get("rows"), list)):
         raise ValueError(f"cannot read candidates from this JSON: give {_SHAPES}")
     rows = data["rows"]
     if any("player" in r and "price" not in r for r in rows):
         raise ValueError("kalshi td rows have no book price: price one player with --p <p_low> "
-                         "--price <DraftKings price> --market prop")
+                         "--price <DraftKings price> --market prop --game \"<game>\" --sport nfl")
     if any("label" in r and "price" in r and "p_mid" in r for r in rows):     # betlab kalshi scan
         if data.get("rows_total", len(rows)) > len(rows):
             raise ValueError(f"this scan holds {len(rows)} of its {data['rows_total']} rows (saved without "
                              "--all), so the token's best use may be missing: re-run kalshi scan with --all")
-        # a thin quote is not a fair price; judge at the bid end of the band, as the scan does
-        return [c for c in kalshi.candidates(rows, data.get("league"), conservative=True) if c["liquid"]]
-    return B.from_scan_rows(rows)
+        # judge at the bid end of the band, as the scan does
+        cands = kalshi.candidates(rows, data.get("league"), conservative=True)
+    else:
+        cands = B.from_scan_rows(rows)
+    kept: List[dict] = []
+    dropped: Dict[str, int] = {}
+    for c in cands:     # the scan's own value rule: liquid quotes and exact strikes only
+        why = ("thin Kalshi quote (not a fair price)" if c.get("liquid") is False else
+               "line between two Kalshi strikes (interpolated)" if c.get("exact_strike") is False else None)
+        if why:
+            dropped[why] = dropped.get(why, 0) + 1
+        else:
+            kept.append(c)
+    return kept, dropped
 
 
 def _min_price(a) -> Optional[str]:
@@ -311,9 +341,29 @@ def _min_price(a) -> Optional[str]:
     return None if str(a.min_price).lower() in ("none", "off") else a.min_price
 
 
+def _one_bet(a) -> Tuple[dict, List[str]]:
+    """The --p/--price bet, tagged with its own --game, --sport and --start so the ledger's per-game
+    and per-sport exposure applies to it; warnings say what could not be checked."""
+    if len(a.game or ()) > 1 or len(a.sport or ()) > 1:
+        raise ValueError("one bet (--p/--price) takes one --game and one --sport: its own")
+    c = {"label": a.label or "this bet", "p_win": a.p, "price": a.price, "p_push": a.push, "market": a.market}
+    for key, val in (("price_before", a.price_before), ("game", (a.game or [None])[0]),
+                     ("sport", (a.sport or [None])[0]), ("start", a.start)):
+        if val:
+            c[key] = val
+    warn = []
+    if not c.get("game"):
+        warn.append("No --game: the per-game cap could not be checked against today's bets in the ledger.")
+    if not c.get("sport"):
+        warn.append("No --sport: the per-sport cap could not be checked against today's bets in the ledger.")
+    if a.before and not a.start:
+        warn.append("No --start: the token's expiry was not checked against the game's start.")
+    return c, warn
+
+
 def cmd_boost(a):
     from . import boost as B
-    from .report import stop_loss_hit, todays_exposure
+    from .report import stop_loss_hit
     L, prof = _ledger(a)
     bank = a.bankroll or prof["bankroll"]
     tz = prof.get("timezone") or "America/New_York"
@@ -322,25 +372,35 @@ def cmd_boost(a):
     if stop:                                       # a token is no reason to resume betting
         return {"profile": prof["_source"], "kind": a.kind, "bankroll": bank, "stop_loss": stop, "best": None,
                 "ranked": [], "note": f"{stop} Skip promos today and let the token expire."}
+    warn: List[str] = []
     if a.json:
         data = json.loads(sys.stdin.read() if a.json == "-" else open(a.json).read())
-        cands = _boost_candidates(data)
+        cands, filtered = _boost_candidates(data)
+        n_in = len(cands) + sum(filtered.values())
+        cands, dropped = B.covered(cands, a.game or (), a.sport or (), a.before, tz)
+        for k, v in dropped.items():
+            filtered[k] = filtered.get(k, 0) + v
     elif a.p is not None and a.price:
-        cands = [{"label": a.label or "this bet", "p_win": a.p, "price": a.price, "p_push": a.push,
-                  "market": a.market, **({"price_before": a.price_before} if a.price_before else {})}]
+        one, warn = _one_bet(a)
+        n_in = 1
+        # its game and sport are its own; the expiry is checked only against a --start it was given
+        cands, filtered = B.covered([one], before=a.before if a.start else None, tz=tz)
     else:
         raise ValueError("give --json FILE|- (candidates), or --p and --price for one bet")
-    cands, filtered = B.covered(cands, a.game or (), a.sport or (), a.before)
-    exposed = json.loads(a.exposed) if a.exposed else todays_exposure(bets, bank, tz)
+    exposed = _exposed(a, bets, bank, tz)
     out = B.rank_for_token(cands, B.parse_boost(a.boost) if a.boost is not None else None, prof,
                            bankroll=bank, kind=a.kind, max_wager=a.max_wager, min_price=_min_price(a),
                            conversion=a.conversion, exposed=exposed, min_p_win=a.min_p)
+    if n_in and not cands:
+        why = ", ".join(f"{k}: {v}" for k, v in filtered.items())
+        out["note"] = (f"None of the {n_in} candidates can take this promo ({why}). Check --game, --sport "
+                       "and --before against the candidates' names and start times before letting it expire.")
     for k in ("ranked", "below_bar", "ineligible"):
         if a.top and len(out[k]) > a.top:
             out[f"{k}_not_shown"] = len(out[k]) - a.top
             out[k] = out[k][:a.top]
     return {"profile": prof["_source"], **out, "exposed_today": exposed,
-            **({"filtered_out": filtered} if filtered else {})}
+            **({"filtered_out": filtered} if filtered else {}), **({"warnings": warn} if warn else {})}
 
 
 def cmd_kalshi(a):
@@ -366,7 +426,8 @@ def cmd_kalshi(a):
             out = kalshi.scan(a.league, a.date, prof, **kw)
         if not a.all:
             out["rows_total"] = len(out["rows"])
-            out["rows"] = out["rows"][: a.top]
+            if a.top:                                  # 0 = all, as in boost
+                out["rows"] = out["rows"][: a.top]
         return {"profile": prof["_source"], **out}
     boosts = [B.parse_boost(b) for b in a.boost]
     floor = _min_price(a)
@@ -1104,7 +1165,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", required=True, help="file or - for stdin: [{label,p_win,price|decimal,p_push?,game,sport,market}]")
     s.add_argument("--profile")
     s.add_argument("--bankroll", type=float)
-    s.add_argument("--exposed", help='JSON of existing exposure, e.g. {"__day__":0.03}')
+    s.add_argument("--exposed", help='JSON of exposure on top of today\'s ledger bets, as fractions of bankroll, '
+                                     'e.g. a promo bet on the same card not yet logged: '
+                                     '{"__day__":0.03,"game:TCU @ Baylor":0.03,"sport:NCAAF":0.03}')
+    s.add_argument("--ledger", help="ledger for today's exposure (default: profile ledger_path)")
     s.set_defaults(fn=cmd_stake)
 
     s = sub.add_parser("quietday", help="no value bet today: the single bet closest to fair, small fixed stake, "
@@ -1137,16 +1201,23 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--min-price", help="shortest price the promo accepts (default -200 for --kind profit, the "
                                        "DK/FD token rule, else none; none to skip)")
     s.add_argument("--game", action="append",
-                   help="only the token's games, e.g. \"Ohio State @ Indiana\" (repeat for several; case and "
-                        "St/State ignored)")
-    s.add_argument("--sport", action="append", help="only this sport (repeatable), e.g. ncaaf")
-    s.add_argument("--before", help="token expiry (ISO, e.g. 2026-10-18T02:00-04:00): only games starting by then")
+                   help="only the token's games: both teams in either order with @, at, vs or ' - ' (\"Ohio "
+                        "State @ Indiana\" = \"Indiana vs Ohio St\"; case, accents and St/State ignored), or one "
+                        "team's name for its games; repeat for several. With --p/--price: the bet's own game, "
+                        "for the per-game cap")
+    s.add_argument("--sport", action="append",
+                   help="only this sport (repeatable), e.g. ncaaf; with --p/--price: the bet's sport, for the "
+                        "per-sport cap")
+    s.add_argument("--before", help="token expiry (ISO, e.g. 2026-10-18T02:00-04:00): only games starting by "
+                                    "then; without an offset it is read in the profile's timezone, and a date "
+                                    "alone means the end of that day")
+    s.add_argument("--start", help="one bet: its start time (ISO), checked against --before")
     s.add_argument("--conversion", type=float, default=0.65, help="cash value of $1 of bonus bet (no-sweat)")
     s.add_argument("--min-p", type=float, help="skip bets less likely than this to win (bonus default 0.25)")
-    s.add_argument("--exposed", help='JSON of existing exposure, e.g. {"__day__":0.03} '
-                                     '(default: today\'s bets in the ledger)')
+    s.add_argument("--exposed", help='JSON of exposure on top of today\'s ledger bets, e.g. {"__day__":0.03} '
+                                     'for a bet on the same card not yet logged')
     s.add_argument("--ledger", help="ledger for today's exposure and the stop-loss (default: profile ledger_path)")
-    s.add_argument("--top", type=int, default=10, help="rows to show per list (0 = all)")
+    s.add_argument("--top", type=_count, default=10, help="rows to show per list (0 = all)")
     s.add_argument("--profile")
     s.add_argument("--bankroll", type=float)
     s.set_defaults(fn=cmd_boost)
@@ -1157,15 +1228,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--league", choices=["mlb", "nba", "ncaaf", "nfl", "nhl", "wnba"], help="scan: league")
     s.add_argument("--date", help="YYYYMMDD. scan: ESPN scoreboard date; td: Eastern game date (filters --markets-json too)")
     s.add_argument("--all", action="store_true", help="scan: every row, not only the top --top; td: illiquid rungs too")
-    s.add_argument("--top", type=int, default=15, help="scan: rows to show, best ev_low first (value rows always listed)")
+    s.add_argument("--top", type=_count, default=15,
+                   help="scan: rows to show, best ev_low first (0 = all; value rows always listed)")
     s.add_argument("--scoreboard-json", help="scan offline: saved ESPN scoreboard JSON (needs --markets-json)")
     s.add_argument("--markets-json",
                    help="offline: saved Kalshi markets JSON (a list, {'markets': ...} or {series: [markets]})")
     s.add_argument("--boost", nargs="+", default=["25%", "50%"],
                    help="td: profit boosts to price the worst original odds for, e.g. 25%% 50%% 100%%; a bare "
                         "number up to 1 is a fraction, above 5 a percent")
-    s.add_argument("--min-price", help="td: the boost token's minimum odds; a shorter boosted number shows as "
-                                       "this (default -200, the DK/FD rule; none to skip)")
+    s.add_argument("--min-price", help="td: the boost token's minimum odds, American or decimal; a shorter "
+                                       "boosted number shows as this (default -200, the DK/FD rule; none to skip)")
     s.add_argument("--window", type=float, default=36.0, help="scan: max hours between Kalshi occurrence and kickoff")
     s.add_argument("--max-width", type=float, default=0.02, help="liquid only if bid-ask width <= this (dollars)")
     s.add_argument("--min-volume", type=float, default=500.0, help="liquid only if at least this many contracts traded")

@@ -134,6 +134,9 @@ class Ledger:
         if stake <= 0:
             raise LedgerError("stake must be > 0")
         d = parse_price(price)
+        if price_before is not None and parse_price(price_before) >= d:
+            raise LedgerError("price_before must be the worse, pre-boost price; price is the boosted one "
+                              "that pays out")
         if price_before is not None or bonus:
             if tier not in (None, PROMO):
                 raise LedgerError(f"a boosted or bonus bet is a promo bet: log it with tier {PROMO}, so its "

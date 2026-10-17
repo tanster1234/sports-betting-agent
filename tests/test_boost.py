@@ -231,12 +231,15 @@ def test_bad_rows_are_reported_not_raised():
 
 def test_odds_boost_takes_the_boosted_price():
     special = {"label": "1+ point scored", "price": 100, "price_before": -400, "p_win": 0.8, "market": "prop"}
-    r = rank_for_token([special], None, USER, kind="odds", max_wager=25)["best"]
+    # an odds boost has no minimum odds unless the promo states one (the CLI passes none)
+    r = rank_for_token([special], None, USER, kind="odds", max_wager=25, min_price=None)["best"]
     assert r["boosted_american"] == "+100" and r["price_american"] == "-400"
     assert r["boosted_ev_pct"] == 60.0 and r["ev_pct"] == 0.0
     assert r["implied_boost_pct"] == 300.0 and r["breakeven_p"] == 0.5
     assert r["skip_if_boosted_worse_than"] == "-333"                             # 4% prop bar at p 0.8
     assert r["stake"] == 5.0                                                     # 3% cap binds before $25
+    floored = rank_for_token([special], None, USER, kind="odds", min_price=-200)["best"]
+    assert floored["skip_if_boosted_worse_than"] == "-200"                       # never shorter than the floor
     no_before = rank_for_token([{"label": "x", "price": 100, "p_win": 0.8}], None, USER, kind="odds")["best"]
     assert no_before["ev_pct"] is None and no_before["boosted_ev_pct"] == 60.0
 
@@ -278,6 +281,47 @@ def test_covered_keeps_the_tokens_games_sports_and_start_times():
     assert covered(cands) == (cands, {})
     with pytest.raises(ValueError):
         covered(cands, before="tonight")
+
+
+@pytest.mark.parametrize("want", ["Ohio State @ Indiana", "Indiana vs Ohio St.", "ohio st at indiana",
+                                  "Ohio State - Indiana", "Indiana"])
+def test_covered_matches_the_game_however_it_is_written(want):
+    kept, _ = covered([dict(COIN, game="Ohio St @ Indiana")], games=[want])
+    assert len(kept) == 1
+
+
+@pytest.mark.parametrize("want,other", [("Texas @ Oklahoma", "North Texas @ Oklahoma St"),
+                                        ("Kansas @ Iowa", "Kansas @ Iowa State"),
+                                        ("Michigan @ Ohio", "Michigan @ Ohio State"), ("Texas", "North Texas @ Rice")])
+def test_covered_never_keeps_a_different_game(want, other):
+    assert covered([dict(COIN, game=other)], games=[want])[0] == []
+
+
+def test_expiry_without_an_offset_is_local_time():
+    cands = [dict(COIN, label="9 PM ET", game="San José St @ UTEP", start="2026-10-18T01:00Z"),
+             dict(COIN, label="Noon ET", game="Ohio St @ Indiana", start="2026-10-17T16:00Z")]
+    kept, dropped = covered(cands, before="2026-10-17T23:59")             # "expires 11:59 PM ET"
+    assert [c["label"] for c in kept] == ["9 PM ET", "Noon ET"] and dropped == {}
+    assert len(covered(cands, before="2026-10-17")[0]) == 2                # a date alone: the whole day
+    kept, dropped = covered(cands, before="2026-10-17T20:00")              # 8 PM ET
+    assert [c["label"] for c in kept] == ["Noon ET"] and dropped == {"starts after the promo expires": 1}
+    assert len(covered(cands, before="2026-10-17T23:59", tz="UTC")[0]) == 1
+
+
+def test_skip_price_never_shorter_than_the_tokens_minimum():
+    fav = {"label": "Fav ML", "price": -150, "p_win": 0.75, "market": "moneyline"}
+    assert rank_for_token([fav], 0.5, USER)["best"]["skip_if_base_worse_than"] == "-200"        # -409 unfloored
+    assert rank_for_token([fav], 0.5, USER, min_price=None)["best"]["skip_if_base_worse_than"] == "-409"
+
+
+def test_exposure_on_the_same_game_counts_however_it_is_spelled():
+    big = dict(DEFAULTS, bankroll=200.0)
+    row = dict(COIN, label="Over 45.5", game="San José St @ UTEP", sport="ncaaf", market="total")
+    for logged in ("San Jose St @ UTEP", "San Jose State at UTEP", "UTEP vs San José St."):
+        r = rank_for_token([row], 0.5, big, exposed={f"game:{logged}": 0.04})["ranked"][0]
+        assert r["stake"] == 0.0 and "max_game_pct" in r["capped_by"]
+    r = rank_for_token([row], 0.5, big, exposed={"sport:ncaaf": 0.08})["ranked"][0]
+    assert r["stake"] == 0.0 and "max_sport_pct" in r["capped_by"]
 
 
 def test_scan_rows_become_candidates():
@@ -329,6 +373,58 @@ def test_cli_boost_reads_todays_exposure_and_stop_loss(capsys, tmp_path):
     assert "Skip promos today" in out["note"]
 
 
+def test_cli_one_bet_takes_its_game_and_sport_for_the_caps(capsys, tmp_path):
+    """$8 already on TCU @ Baylor fills the 4% game cap of a $200 bankroll, however the game is written."""
+    L = Ledger(str(tmp_path / "bets.jsonl"))
+    L.place(sport="NCAAF", event="TCU at Baylor", market="spread", selection="Baylor -4.5", price=-110, stake=8)
+    one = ("--p", "0.5", "--price", "-110", "--boost", "50%", "--bankroll", "200", "--label", "TCU +4.5")
+    code, out = _boost_cli(capsys, tmp_path, *one, "--game", "TCU @ Baylor", "--sport", "ncaaf")
+    r = out["ranked"][0]
+    assert code == 0 and out["best"] is None and r["stake"] == 0.0 and "max_game_pct" in r["capped_by"]
+    assert r["game"] == "TCU @ Baylor" and "warnings" not in out and "filtered_out" not in out
+    code, out = _boost_cli(capsys, tmp_path, *one)                     # untagged: the game cap cannot apply
+    assert out["best"]["stake"] == 6.0 and out["best"]["capped_by"] == ["max_bet_pct"]
+    assert any("per-game cap could not be checked" in w for w in out["warnings"])
+    # --before needs the bet's --start to be checked; it never drops the only bet unasked
+    code, out = _boost_cli(capsys, tmp_path, *one, "--game", "Notre Dame @ BYU", "--before", "2026-10-17T20:00")
+    assert out["ranked"][0]["stake"] == 6.0 and any("--start" in w for w in out["warnings"])
+    code, out = _boost_cli(capsys, tmp_path, *one, "--game", "Notre Dame @ BYU", "--before", "2026-10-17T20:00",
+                           "--start", "2026-10-18T01:00Z")                   # 9 PM ET, after the 8 PM expiry
+    assert out["best"] is None and out["filtered_out"] == {"starts after the promo expires": 1}
+    assert out["note"].startswith("None of the 1 candidates can take this promo (starts after the promo expires: 1)")
+    code, out = _boost_cli(capsys, tmp_path, *one, "--game", "A @ B", "--game", "C @ D")
+    assert code == 1 and "one --game" in out["message"]
+
+
+def test_cli_stake_reads_todays_ledger_exposure(capsys, tmp_path, monkeypatch):
+    """A boosted bet logged on the same game leaves only the rest of the 4% game cap for a value bet."""
+    led = str(tmp_path / "bets.jsonl")
+    Ledger(led).place(sport="NCAAF", event="TCU @ Baylor", market="spread", selection="TCU +4.5", price=136,
+                      price_before=-110, stake=25)
+    cand = [{"label": "Baylor -4.5", "p_win": 0.56, "price": "-110", "game": "Baylor vs TCU", "sport": "ncaaf",
+             "market": "spread"}]
+
+    def stake(*extra):
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(cand)))
+        main(["stake", "--json", "-", "--profile", EXAMPLE, *extra])
+        return json.loads(capsys.readouterr().out)
+
+    alone = stake("--ledger", str(tmp_path / "none.jsonl"))
+    assert alone["plan"][0]["stake"] == 19.0 and alone["exposed_today"] == {}
+    out = stake("--ledger", led)
+    assert out["plan"][0]["stake"] == 15.0 and "max_game_pct" in out["plan"][0]["capped_by"]   # $40 on the game
+    assert out["exposed_today"] == {"__day__": 0.025, "sport:NCAAF": 0.025, "game:baylor vs tcu": 0.025}
+    # a promo bet on the same card, not yet logged, goes in --exposed on top of the ledger
+    more = stake("--ledger", led, "--exposed", '{"game:TCU @ Baylor": 0.01}')
+    assert more["plan"][0]["stake"] == 5.0 and more["exposed_today"]["game:baylor vs tcu"] == 0.035
+
+
+def test_cli_negative_top_is_refused(capsys, tmp_path):
+    with pytest.raises(SystemExit):
+        main(["boost", "--p", "0.5", "--price", "-110", "--boost", "50%", "--top", "-1", "--profile", EXAMPLE,
+              "--ledger", str(tmp_path / "bets.jsonl")])
+
+
 def test_cli_boost_filters_to_the_tokens_games(capsys, tmp_path, monkeypatch):
     cands = [dict(COIN, game="Ohio State @ Indiana"), {"label": "Dog ML", "price": 150, "p_win": 0.4,
                                                        "market": "moneyline", "game": "B @ C"}]
@@ -337,6 +433,10 @@ def test_cli_boost_filters_to_the_tokens_games(capsys, tmp_path, monkeypatch):
                            "--bankroll", "175.98")
     assert code == 0 and out["best"]["label"] == "Indiana ML"           # Dog ML has more $ but no token
     assert out["filtered_out"] == {"not one of the promo's games": 1}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(cands)))   # a typo is not an empty slate
+    code, out = _boost_cli(capsys, tmp_path, "--json", "-", "--boost", "50%", "--game", "Ohio @ Indiana State")
+    assert out["best"] is None and out["note"].startswith(
+        "None of the 2 candidates can take this promo (not one of the promo's games: 2). Check --game")
 
 
 @pytest.mark.parametrize("data,msg", [({"candidates": []}, "cannot read candidates"),

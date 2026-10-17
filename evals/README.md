@@ -118,8 +118,13 @@ checks near the top. A third iteration would test that.
 | Skill | Should-trigger queries passed | Should-not passed | Trigger rate on should-trigger runs | False-trigger rate |
 |---|---|---|---|---|
 | `wnba-betting` | 10 / 10 | 10 / 10 | 100% | 0% |
-| `betting-analyst` | 10 / 10 | 10 / 10 | 100% | 0% |
+| `betting-analyst`* | 10 / 10 | 10 / 10 | 100% | 0% |
 | `responsible-gambling` | 8 / 8 | 8 / 8 | 96% | 0% |
+
+\* Measured on the description before promos were added (it is stored in
+`results/trigger/betting-analyst.json`). The description now also covers boost tokens, no-sweat and
+bonus bets already in the user's account, and `trigger/betting-analyst.json` gained three
+should-trigger promo queries; sign-up offers stay a should-not. Neither has been re-run yet.
 
 A first attempt with skill-creator's `run_eval.py` defaults scored about 10% recall. That
 result was an artifact of the harness: 10 parallel workers wrote their temporary skill copies
