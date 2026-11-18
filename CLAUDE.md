@@ -105,8 +105,8 @@ python3 -m betlab -h          # CLI help
   script and each other — rebuilt by `scripts/refresh_nfl_leg_correlations.py` (stdlib; nflverse weekly
   player stats to the gitignored `data/nfl/player_stats/`). Golden numbers in `tests/test_slips.py`;
   post-mortems (`betlab postmortem`) are tested there too.
-- Promos (`betlab boost`) have golden numbers in `tests/test_boost.py`. The Kalshi scanner and
-  anytime-TD board (`betlab kalshi`) are tested offline on real ESPN and Kalshi payloads saved in
-  `tests/fixtures/` (Oct 17-19, 2026) in `tests/test_kalshi.py`; network code takes injected
-  `fetch`/`sleep`, so no test touches the network.
+- Promos (`betlab boost`) have golden numbers in `tests/test_boost.py`. The Kalshi scanner,
+  anytime-TD board and closing prices from the trade history (`betlab kalshi scan|td|close`) are
+  tested offline on real ESPN and Kalshi payloads saved in `tests/fixtures/` (Oct 17-19, 2026) in
+  `tests/test_kalshi.py`; network code takes injected `fetch`/`sleep`, so no test touches the network.
 - Skill evals live in `evals/` (see `evals/README.md`).

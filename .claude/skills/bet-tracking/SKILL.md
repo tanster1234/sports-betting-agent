@@ -44,6 +44,20 @@ or decimal; settling twice is refused without a correction reason.
 **Closing lines**: record the closing price of *your* side and the *other* side (for devig) and
 the closing number. Get it from ESPN (`fetch espn-summary` → `odds[0].close`), the book, or an
 odds screen right before start. Pinnacle or consensus closes are better than the book you used.
+The sharp close is also available the morning after, from Kalshi's public trade history: the
+last trade before the start, one ticker per leg (`TICKER:no` for the NO side, e.g. an under;
+several tickers multiply, fine for legs in different games):
+```bash
+python3 -m betlab kalshi close --ticker KXNBAGAME-26NOV14BKNMEM-MEM --before 2026-11-15T01:00Z
+# -> p_close 0.63, fair_decimal 1.5873, other_decimal 2.7027: pass the two decimals to ledger close
+python3 -m betlab ledger close --bet-id <id> --close-price 1.5873 --close-other 2.7027
+```
+
+**Practice record**: to judge the picks whether or not they were placed, log every daily pick
+to a separate ledger (`--ledger data/ledger/practice.jsonl`, same commands, same tiers), record
+its Kalshi close the next morning and settle it; `betlab report --ledger
+data/ledger/practice.jsonl` then gives the record, promo value and CLV of the advice itself.
+It never touches the bankroll or the real ledger.
 
 **Quiet-day picks** (`betting-analyst`, no edge by design) are logged with `--tier entertainment`.
 The review keeps them out of the record that judges skill (ROI, CLV, calibration, verdict) and

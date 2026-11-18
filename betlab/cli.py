@@ -404,7 +404,7 @@ def cmd_boost(a):
 
 
 def cmd_kalshi(a):
-    """Kalshi as the sharp price: DraftKings main lines vs Kalshi (scan); anytime-TD fair prices (td)."""
+    """Kalshi as the sharp price: DraftKings main lines vs Kalshi (scan); anytime-TD fair prices (td); closing price (close)."""
     from . import boost as B
     from . import kalshi
     prof = load_profile(a.profile)
@@ -429,6 +429,11 @@ def cmd_kalshi(a):
             if a.top:                                  # 0 = all, as in boost
                 out["rows"] = out["rows"][: a.top]
         return {"profile": prof["_source"], **out}
+    if a.action == "close":
+        if not (a.ticker and a.before):
+            raise ValueError("close needs --ticker (one per leg, TICKER:no for the NO side) and --before "
+                             "(the game start, ISO)")
+        return kalshi.closing_price(a.ticker, a.before)
     boosts = [B.parse_boost(b) for b in a.boost]
     floor = _min_price(a)
     if a.markets_json:
@@ -1223,9 +1228,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_boost)
 
     s = sub.add_parser("kalshi", help="Kalshi exchange as the sharp price: DraftKings main lines vs Kalshi (scan), "
-                                      "anytime-TD fair prices and boost thresholds (td)")
-    s.add_argument("action", choices=["scan", "td"])
+                                      "anytime-TD fair prices and boost thresholds (td), closing price of a "
+                                      "pick from the trade history (close)")
+    s.add_argument("action", choices=["scan", "td", "close"])
     s.add_argument("--league", choices=["mlb", "nba", "ncaaf", "nfl", "nhl", "wnba"], help="scan: league")
+    s.add_argument("--ticker", nargs="+", help="close: Kalshi market ticker(s), one per leg; TICKER:no for the "
+                                               "NO side (e.g. an under)")
+    s.add_argument("--before", help="close: the game start (ISO); the last trade before it is the closing price")
     s.add_argument("--date", help="YYYYMMDD. scan: ESPN scoreboard date; td: Eastern game date (filters --markets-json too)")
     s.add_argument("--all", action="store_true", help="scan: every row, not only the top --top; td: illiquid rungs too")
     s.add_argument("--top", type=_count, default=15,

@@ -112,3 +112,11 @@ def events(series: str, status: Optional[str] = "open", fetch: Optional[Callable
         if not cursor or not page:
             break
     return out
+
+
+def last_trade(ticker: str, before_ts: int, fetch: Optional[Callable] = None,
+               sleep: Optional[Callable[[float], None]] = None) -> Optional[dict]:
+    """The last trade of one market at or before a Unix time, or None (the API lists trades newest first)."""
+    d = get("/markets/trades", fetch, sleep, {"ticker": ticker, "max_ts": int(before_ts), "limit": 1})
+    trades = d.get("trades") or []
+    return trades[0] if trades else None

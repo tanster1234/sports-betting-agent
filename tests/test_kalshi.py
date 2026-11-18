@@ -815,3 +815,41 @@ def test_cli_kalshi_needs_inputs(capsys):
     assert code == 1 and "--date" in out["message"]
     code, out = _cli(capsys, "kalshi", "td")
     assert code == 1 and "--date" in out["message"]
+
+
+def test_closing_price_from_last_trade_before_start(clock):
+    seen = []
+    trades = {"KXNBAGAME-26NOV14BKNMEM-MEM": "0.6300", "KXNBATOTAL-26NOV14BKNMEM-225": "0.5500"}
+
+    def fetch(url, timeout=None, headers=None):
+        seen.append(url)
+        t = next(k for k in trades if k in url)
+        return {"trades": [{"yes_price_dollars": trades[t], "created_time": "2026-11-15T00:59:59Z"}]}, {}
+
+    one = K.closing_price(["KXNBAGAME-26NOV14BKNMEM-MEM"], "2026-11-15T01:00Z", fetch=fetch, sleep=clock.sleep)
+    assert one["p_close"] == 0.63 and one["fair_american"] == "-170"
+    assert one["fair_decimal"] == pytest.approx(1 / 0.63, abs=1e-4)
+    assert one["other_decimal"] == pytest.approx(1 / 0.37, abs=1e-4)
+    # the request asks for trades up to the start only, newest first, one of them
+    assert "max_ts=1794704400" in seen[0] and "limit=1" in seen[0] and "/markets/trades?" in seen[0]
+    # a NO side is 1 - YES; legs of a parlay multiply
+    two = K.closing_price(["KXNBAGAME-26NOV14BKNMEM-MEM", "KXNBATOTAL-26NOV14BKNMEM-225:no"], "2026-11-15T01:00Z",
+                          fetch=fetch, sleep=clock.sleep)
+    assert [leg["p_close"] for leg in two["legs"]] == [0.63, 0.45]
+    assert two["p_close"] == pytest.approx(0.63 * 0.45, abs=1e-4)
+
+
+def test_closing_price_without_a_trade_has_no_price(clock):
+    out = K.closing_price(["KXNBAGAME-X-Y"], "2026-11-15T01:00Z", fetch=lambda url, timeout=None: ({"trades": []}, {}),
+                          sleep=clock.sleep)
+    assert out["p_close"] is None and out["legs"][0]["reason"] == "no trade before the start"
+    with pytest.raises(ValueError):
+        K.closing_price(["KXNBAGAME-X-Y:maybe"], "2026-11-15T01:00Z", fetch=lambda url, timeout=None: ({}, {}),
+                        sleep=clock.sleep)
+    with pytest.raises(ValueError):
+        K.closing_price(["KXNBAGAME-X-Y"], "tonight", fetch=lambda url, timeout=None: ({}, {}), sleep=clock.sleep)
+
+
+def test_cli_kalshi_close_needs_inputs(capsys):
+    code, out = _cli(capsys, "kalshi", "close", "--ticker", "KXNBAGAME-X-Y")
+    assert code == 1 and "--before" in out["message"]

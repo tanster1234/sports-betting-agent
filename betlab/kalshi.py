@@ -828,3 +828,39 @@ def td_board_live(date: str, profile: Optional[dict] = None, boosts: Sequence[fl
     out.update({"date": date, "kalshi_markets": len(ms),
                 "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     return out
+
+
+def closing_price(tickers: Sequence[str], before_iso: str, fetch: Optional[Callable] = None,
+                  sleep: Optional[Callable[[float], None]] = None) -> dict:
+    """The closing fair price of a pick: Kalshi's last trade before ``before_iso`` (the start) in each market.
+
+    A ticker stands for its YES side; ``TICKER:no`` takes the NO side (1 - YES), e.g. the under of an
+    ``Over x`` total market. Several tickers are a parlay's legs, priced as independent (their product),
+    which is a fair approximation across different games and not for same-game legs. Kalshi's trade
+    history is public, so this works the morning after, when the game prices are gone.
+    """
+    start = _dt(before_iso)
+    if start is None:
+        raise ValueError("before must be an ISO time, e.g. 2026-11-19T00:30Z (the game start)")
+    legs, p = [], 1.0
+    for t in tickers:
+        ticker, _, side = str(t).partition(":")
+        side = (side or "yes").lower()
+        if side not in ("yes", "no"):
+            raise ValueError(f"{t}: the side after ':' must be yes or no")
+        tr = api.last_trade(ticker, start.timestamp(), fetch=fetch, sleep=sleep)
+        yes = _f(tr.get("yes_price_dollars")) if tr else None
+        if yes is None or not 0 < yes < 1:
+            legs.append({"ticker": ticker, "side": side, "p_close": None,
+                         "reason": "no trade before the start" if not tr else "no usable price"})
+            p = None
+            continue
+        q = yes if side == "yes" else 1.0 - yes
+        legs.append({"ticker": ticker, "side": side, "p_close": round(q, 4), "traded_at": tr.get("created_time")})
+        if p is not None:
+            p *= q
+    out = {"before": start.isoformat().replace("+00:00", "Z"), "legs": legs, "p_close": None}
+    if p is not None and 0 < p < 1:
+        out.update({"p_close": round(p, 4), "fair_decimal": round(1.0 / p, 4), "fair_american": _fair_american(p),
+                    "other_decimal": round(1.0 / (1.0 - p), 4)})
+    return out
