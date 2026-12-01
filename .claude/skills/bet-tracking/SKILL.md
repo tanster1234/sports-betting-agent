@@ -70,6 +70,10 @@ for a paper test).
 python3 -m betlab review --format md      # lanes, gates, last 7 / 30 days
 python3 -m betlab review --format card    # the scorecard document for the Today's Bet page
 ```
+The card also carries `risk`, from the real ledger and the profile: the per-bet, per-game and daily
+limits in dollars, what is staked and lost today, the fall from the bankroll's peak next to the
+drawdown stop, and any stop-loss in force. The page shows it as "Risk limits"; say it in plain
+words when the user asks how much to bet or whether to keep betting.
 Each lane is measured three ways:
 - **results against the claim** — profit next to the profit the logged probabilities promised
   (`z`), wins next to the wins they imply (`z_wins`);

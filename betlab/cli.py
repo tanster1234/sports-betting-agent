@@ -488,7 +488,10 @@ def cmd_review(a):
     if a.format == "md":
         return review.render_markdown(rep)
     if a.format == "card":
-        return review.page_card(rep, bets, Ledger(str(real)).bets() if real.exists() else None)
+        from .report import risk_summary
+        mine = Ledger(str(real)).bets() if real.exists() else None
+        risk = risk_summary(mine or [], prof, tz=prof.get("timezone") or "America/New_York")
+        return review.page_card(rep, bets, mine, risk=risk)
     return rep
 
 

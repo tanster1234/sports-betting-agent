@@ -275,3 +275,8 @@ def test_cli_review(tmp_path, capsys):
     assert main(args + ["--format", "md"]) == 0
     md = capsys.readouterr().out
     assert "Boosted single bets" in md and "Too early to judge" in md and "+30.0%" in md
+    assert main(args + ["--format", "card"]) == 0
+    card = json.loads(capsys.readouterr().out)
+    risk = card["risk"]                                     # the example profile: $1,000 bankroll
+    assert (risk["bankroll"], risk["maxBet"], risk["maxDay"]) == (1000.0, 30.0, 100.0)
+    assert risk["status"] == "ok" and risk["dailyStop"] == 50.0

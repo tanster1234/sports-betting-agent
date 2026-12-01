@@ -354,19 +354,10 @@ def stop_loss_hit(bets: Iterable[dict], profile: dict, bankroll: Optional[float]
     zone = _zone(tz)
     now = now or datetime.now(zone)
     day = now.astimezone(zone).date()
-    done = sorted((b for b in bets if b.get("status") in SETTLED and b.get("pnl") is not None),
-                  key=lambda b: (b.get("settled_at") or "", b.get("placed_at") or ""))
+    done = _settled(bets)
     limit = float(profile.get("stop_loss_drawdown_pct") or 0)
     if limit:
-        eq = bank - sum(b["pnl"] for b in done)
-        peak, pause = eq, None
-        for b in done:
-            eq += b["pnl"]
-            peak = max(peak, eq)
-            if peak > 0 and (peak - eq) / peak >= limit - 1e-12:
-                crossed = _time(b.get("settled_at")) or now
-                pause = (crossed, round(100 * (peak - eq) / peak, 2))
-                peak = eq
+        _, _, pause = _equity(done, bank, limit, now)
         if pause and now < pause[0] + timedelta(hours=PAUSE_H):
             until = (pause[0] + timedelta(hours=PAUSE_H)).astimezone(zone)
             return (f"Drawdown {pause[1]}% >= stop-loss {100 * limit:g}% (settled "
@@ -377,6 +368,62 @@ def stop_loss_hit(bets: Iterable[dict], profile: dict, bankroll: Optional[float]
     if daily and lost >= daily * bank - 1e-9:
         return f"Down ${lost:.2f} today, at the {100 * daily:g}% daily stop-loss: stop for the day."
     return None
+
+
+def _settled(bets: Iterable[dict]) -> List[dict]:
+    return sorted((b for b in bets if b.get("status") in SETTLED and b.get("pnl") is not None),
+                  key=lambda b: (b.get("settled_at") or "", b.get("placed_at") or ""))
+
+
+def _equity(done: Sequence[dict], bank: float, limit: float, now: datetime):
+    """The equity curve run back from the current bankroll: (peak, equity now, last pause).  The peak
+    restarts at each settlement that crossed the drawdown ``limit`` (0 = never); ``pause`` is
+    (time of that settlement, the fall in %) or None."""
+    eq = bank - sum(b["pnl"] for b in done)
+    peak, pause = eq, None
+    for b in done:
+        eq += b["pnl"]
+        peak = max(peak, eq)
+        if limit and peak > 0 and (peak - eq) / peak >= limit - 1e-12:
+            crossed = _time(b.get("settled_at")) or now
+            pause = (crossed, round(100 * (peak - eq) / peak, 2))
+            peak = eq
+    return peak, eq, pause
+
+
+def risk_summary(bets: Iterable[dict], profile: dict, bankroll: Optional[float] = None,
+                 tz: str = "America/New_York", now: Optional[datetime] = None) -> dict:
+    """Where the bankroll stands against its limits, in dollars, for the page's Risk panel.
+
+    ``bets`` is the real ledger.  The per-bet, per-game and daily limits are the profile's caps rounded
+    down to the stake step; ``leftToday`` is what the daily cap still allows (0 once a stop-loss is
+    hit); ``drawdownPct`` is the fall from the peak, as the drawdown stop-loss measures it.
+    """
+    bets = list(bets)
+    bank = float(bankroll or profile["bankroll"])
+    zone = _zone(tz)
+    now = now or datetime.now(zone)
+    day = now.astimezone(zone).date()
+    step = float(profile.get("round_to") or 1.0) or 1.0
+
+    def cap(key: str) -> float:
+        return round(math.floor(float(profile[key]) * bank / step + 1e-9) * step, 2)
+
+    done = _settled(bets)
+    limit = float(profile.get("stop_loss_drawdown_pct") or 0)
+    peak, eq, _ = _equity(done, bank, limit, now)
+    staked = round(todays_exposure(bets, bank, tz, day).get("__day__", 0.0) * bank, 2)
+    lost = max(0.0, -sum(b["pnl"] for b in done if _game_day(b, zone) == day))
+    stop = stop_loss_hit(bets, profile, bank, tz, now)
+    return {"bankroll": round(bank, 2), "maxBet": cap("max_bet_pct"), "maxGame": cap("max_game_pct"),
+            "maxDay": cap("max_daily_pct"), "maxBetPct": round(100 * float(profile["max_bet_pct"]), 2),
+            "maxGamePct": round(100 * float(profile["max_game_pct"]), 2),
+            "maxDayPct": round(100 * float(profile["max_daily_pct"]), 2),
+            "stakedToday": staked, "leftToday": 0.0 if stop else round(max(0.0, cap("max_daily_pct") - staked), 2),
+            "dailyStop": round(float(profile.get("daily_stop_loss_pct") or 0) * bank, 2), "lostToday": round(lost, 2),
+            "drawdownPct": round(100 * (peak - eq) / peak, 1) if peak > 0 else 0.0,
+            "drawdownStopPct": round(100 * limit, 2), "peak": round(peak, 2),
+            "status": "stopped" if stop else "ok", "stop": stop}
 
 
 def render_markdown(rep: dict, title: str = "Performance review") -> str:

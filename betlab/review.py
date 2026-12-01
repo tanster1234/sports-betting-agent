@@ -206,9 +206,10 @@ def _money(s: dict) -> dict:
 
 
 def page_card(rep: dict, bets: Iterable[dict], real_bets: Optional[Iterable[dict]] = None,
-              updated_at: Optional[str] = None) -> dict:
+              updated_at: Optional[str] = None, risk: Optional[dict] = None) -> dict:
     """The review as the Today's Bet page shows it: totals, lanes in plain words (most money first), the
-    day-by-day running profit next to the profit the claims promised, and the real bets' record."""
+    day-by-day running profit next to the profit the claims promised, the real bets' record, and
+    ``risk`` (``report.risk_summary`` of the real ledger: the limits in dollars and any stop-loss)."""
     graded = [b for b in bets if b.get("status") in SETTLED and b.get("pnl") is not None]
     series: List[dict] = []
     pnl = expected = var = 0.0
@@ -234,6 +235,8 @@ def page_card(rep: dict, bets: Iterable[dict], real_bets: Optional[Iterable[dict
                         "losses": sum(b["status"] in ("loss", "half_loss") for b in real),
                         "pushes": sum(b["status"] == "push" for b in real),
                         "staked": round(sum(b["stake"] for b in real), 2), "pnl": round(sum(b["pnl"] for b in real), 2)}
+    if risk is not None:
+        card["risk"] = risk
     return card
 
 

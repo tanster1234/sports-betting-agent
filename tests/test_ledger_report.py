@@ -14,6 +14,7 @@ from betlab.report import (
     drawdown,
     performance_report,
     render_markdown,
+    risk_summary,
     stop_loss_hit,
     t_test,
     tilt_check,
@@ -280,6 +281,38 @@ def test_todays_exposure_and_stop_loss():
     assert "Drawdown 20.0% >= stop-loss 20%" in msg and "pause until Oct 03 16:00" in msg      # ET
     assert stop_loss_hit(deep, prof, now=datetime(2026, 10, 3, 21, tzinfo=timezone.utc)) is None   # 48 h on
     assert stop_loss_hit(deep, prof, now=noon) is None
+
+
+def test_risk_summary_puts_the_limits_in_dollars():
+    """A $200 bankroll: $6 a bet (3%), $8 a game (4%), $20 a day (10%), stop for the day at -$10 (5%)."""
+    prof = dict(DEFAULTS, bankroll=200.0)
+    noon = datetime(2026, 10, 17, 16, 0, tzinfo=timezone.utc)
+    bets = [{"status": "win", "stake": 10.0, "pnl": 9.09, "sport": "NFL", "event": "CAR @ PHI",
+             "placed_at": "2026-10-16T15:00:00+00:00", "settled_at": "2026-10-16T23:00:00+00:00"},
+            {"status": "open", "stake": 6.0, "sport": "NCAAF", "event": "TCU @ Baylor",
+             "placed_at": "2026-10-17T15:00:00+00:00"}]
+    r = risk_summary(bets, prof, now=noon)
+    assert (r["bankroll"], r["maxBet"], r["maxGame"], r["maxDay"]) == (200.0, 6.0, 8.0, 20.0)
+    assert (r["maxBetPct"], r["maxGamePct"], r["maxDayPct"]) == (3.0, 4.0, 10.0)
+    assert r["stakedToday"] == 6.0 and r["leftToday"] == 14.0
+    assert r["dailyStop"] == 10.0 and r["lostToday"] == 0.0
+    assert r["drawdownPct"] == 0.0 and r["drawdownStopPct"] == 20.0 and r["peak"] == 200.0
+    assert r["status"] == "ok" and r["stop"] is None
+
+
+def test_risk_summary_shows_a_stop_and_the_fall_from_the_peak():
+    prof = dict(DEFAULTS, bankroll=200.0)
+    noon = datetime(2026, 10, 17, 16, 0, tzinfo=timezone.utc)
+    bets = [{"status": "win", "stake": 10.0, "pnl": 9.09, "placed_at": "2026-10-16T15:00:00+00:00",
+             "settled_at": "2026-10-16T23:00:00+00:00"},
+            {"status": "loss", "stake": 6.0, "pnl": -6.0, "placed_at": "2026-10-17T13:00:00+00:00",
+             "settled_at": "2026-10-17T15:00:00+00:00"},
+            {"status": "loss", "stake": 5.0, "pnl": -5.0, "placed_at": "2026-10-17T13:30:00+00:00",
+             "settled_at": "2026-10-17T15:30:00+00:00"}]
+    r = risk_summary(bets, prof, now=noon)
+    assert r["lostToday"] == 11.0 and r["status"] == "stopped" and "daily stop-loss" in r["stop"]
+    assert r["leftToday"] == 0.0                                           # nothing more today
+    assert r["peak"] == 211.0 and r["drawdownPct"] == pytest.approx(5.2, abs=0.05)   # 211 -> 200
 
 
 def test_exposure_keys_meet_across_spellings():
