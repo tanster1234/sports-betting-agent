@@ -32,7 +32,13 @@ adult user to act on — Claude never places bets.
   exchange via `python3 -m betlab kalshi`); if live fetches are blocked (sandbox network policy),
   fall back to WebSearch/WebFetch and say so.
 - **Log and measure**: give ledger commands for every bet; judge skill by CLV with sample sizes
-  and confidence intervals, not by short-run results.
+  and confidence intervals, not by short-run results. Judge the advice itself by kind of pick with
+  `python3 -m betlab review` (every pick logged to the practice ledger) and obey its gates: a
+  stopped lane is not recommended, and a new idea is paper-tested until its gate says proven.
+- **Check injuries and news before a pick** (`python3 -m betlab fetch espn-injuries --league
+  <league>` and the news for the games on the card). The sharp price already holds what is known,
+  so news rarely moves the fair price, but a side with a key player undecided is not the pick of
+  the day, and a player bet needs the player active. Say what was checked.
 - **Write for the person asking, not for this repo.** Lead with the verdict and stake in plain
   words; define a term the first time you need it ("EV, the average profit per $1 bet") or skip
   it. Keep the machinery out of the reasoning — no module, function or file names, profile
@@ -60,7 +66,7 @@ adult user to act on — Claude never places bets.
 | `sports-data-ingestion` | schedules, injuries, odds, Kalshi exchange prices, line shopping, value scans |
 | `bet-red-team` | bias checklist + adversarial subagent before a bet |
 | `bankroll-management` | stakes, caps, drawdowns, stop-loss |
-| `bet-tracking` | ledger, closing lines, performance reviews, leg post-mortems |
+| `bet-tracking` | ledger, closing lines, performance reviews, the advice review by lane, leg post-mortems |
 | `backtesting` | testing strategies honestly; bundled 2026 WNBA backtest |
 | `live-betting` | games in progress — play-by-play read, comebacks, halftime/live prices vs sharp |
 | `responsible-gambling` | warning signs, limits, help resources |
@@ -77,7 +83,7 @@ adult user to act on — Claude never places bets.
 ## Development
 
 ```bash
-python3 -m pytest -q          # ~440 tests, ~10 seconds, stdlib + pytest only
+python3 -m pytest -q          # ~490 tests, ~10 seconds, stdlib + pytest only
 ruff check betlab tests       # lint (config in pyproject.toml)
 python3 -m betlab -h          # CLI help
 ```
@@ -109,4 +115,7 @@ python3 -m betlab -h          # CLI help
   anytime-TD board and closing prices from the trade history (`betlab kalshi scan|td|close`) are
   tested offline on real ESPN and Kalshi payloads saved in `tests/fixtures/` (Oct 17-19, 2026) in
   `tests/test_kalshi.py`; network code takes injected `fetch`/`sleep`, so no test touches the network.
+- Advice review (`betlab review`): lanes and gates in `betlab/review.py`, golden numbers in
+  `tests/test_review.py`. The gate thresholds are fixed in advance: change them with the docs and
+  tests together, never because of a recent run.
 - Skill evals live in `evals/` (see `evals/README.md`).

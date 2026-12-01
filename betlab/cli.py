@@ -463,6 +463,22 @@ def cmd_report(a):
     return render_markdown(rep) if a.format == "md" else rep
 
 
+def cmd_review(a):
+    from pathlib import Path
+
+    from . import review
+    from .ledger import Ledger
+    prof = load_profile(a.profile)
+    real = Path(a.real or prof["ledger_path"])
+    bets = Ledger(a.ledger or str(real.with_name("practice.jsonl"))).bets()
+    rep = review.advice_review(bets, as_of=a.as_of)
+    if a.format == "md":
+        return review.render_markdown(rep)
+    if a.format == "card":
+        return review.page_card(rep, bets, Ledger(str(real)).bets() if real.exists() else None)
+    return rep
+
+
 def cmd_wnba(a):
     from . import wnba
     model = wnba.fit_model(until=a.until)
@@ -1368,6 +1384,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--bankroll", type=float)
     s.add_argument("--format", default="json", choices=["json", "md"])
     s.set_defaults(fn=cmd_report)
+
+    s = sub.add_parser("review", help="advice review: every logged pick by kind (lane) against its claim and "
+                                      "the closing prices, with each lane's gate")
+    s.add_argument("--ledger", help="the picks to review (default: practice.jsonl beside the profile's ledger)")
+    s.add_argument("--real", help="the ledger of bets actually placed, for the card (default: the profile's ledger)")
+    s.add_argument("--profile")
+    s.add_argument("--as-of", help="YYYY-MM-DD the 7- and 30-day windows end on (default: the latest graded pick)")
+    s.add_argument("--format", default="json", choices=["json", "md", "card"],
+                   help="card: the scorecard document the Today's Bet page shows")
+    s.set_defaults(fn=cmd_review)
 
     s = sub.add_parser("wnba", help="WNBA ratings / predictions / pricing from bundled data")
     s.add_argument("action", choices=["ratings", "predict", "price", "calibrate", "series"])

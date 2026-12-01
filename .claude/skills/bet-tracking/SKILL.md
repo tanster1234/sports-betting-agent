@@ -59,6 +59,36 @@ its Kalshi close the next morning and settle it; `betlab report --ledger
 data/ledger/practice.jsonl` then gives the record, promo value and CLV of the advice itself.
 It never touches the bankroll or the real ledger.
 
+## Advice review: the feedback loop
+
+`betlab report` judges picking and leaves promo and entertainment bets out. `betlab review` judges
+the **advice**: every pick in the practice ledger, promos included, by **lane** (the kind of pick:
+`single-boost`, `parlay-boost`, `sgp-boost`, `value`, `fun`, `fun-parlay`, or a `lane:<name>` tag
+for a paper test).
+
+```bash
+python3 -m betlab review --format md      # lanes, gates, last 7 / 30 days
+python3 -m betlab review --format card    # the scorecard document for the Today's Bet page
+```
+Each lane is measured three ways:
+- **results against the claim** — profit next to the profit the logged probabilities promised
+  (`z`), wins next to the wins they imply (`z_wins`);
+- **the closing price** — `ev_close`, what the pick was worth at the price paid (boost included)
+  at the sharp close, and `clv_before`, the same on the price before the boost. Boosted bets
+  should show `ev_close` near the boost's value and `clv_before` near minus the book's margin: the
+  edge is the promo, not the pick;
+- **a gate**, fixed in advance: `collecting` until 30 closing prices; `proven` when their mean
+  clears +2% with t ≥ 2; `watch` when it is under +2%, or results run 2 SD under the claim over 40+
+  picks; `stopped` when the closes say the edge is negative (t ≤ −1) or wins fall 2.5 SD short of
+  the claimed chances. A lane with no closing prices (same-game parlays) is judged on results and
+  needs 100 picks. Fun lanes are measured, never gated.
+
+To keep it honest: log **every** pick on the card to the practice ledger with its fair
+probability in `--market-prob` — a same-game parlay at its "bet only at" threshold with
+`--tags conditional`, fun parlays too; alternatives for a token already used are not picks. A
+stopped lane is not recommended. A new idea runs as a paper lane (`--tags paper lane:<name>`)
+until its gate says proven. Never move a threshold because of a good or bad week.
+
 **Quiet-day picks** (`betting-analyst`, no edge by design) are logged with `--tier entertainment`.
 The review keeps them out of the record that judges skill (ROI, CLV, calibration, verdict) and
 shows them on their own line; drawdown and the stop-loss still count them, because the money is
