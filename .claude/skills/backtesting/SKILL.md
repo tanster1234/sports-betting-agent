@@ -73,6 +73,28 @@ primary metric.
   `predict(home, away, date, season=, neutral=, playoff=)` → `.mu .sd .total_mu .total_sd`
   (e.g. `KalmanRatings(RatingParams(...))` with sport-appropriate HCA/sigma).
 
+## Already tested (don't re-run blind)
+
+Run here on Dec 1, 2026; the data is not bundled, so these are findings to check, not numbers to
+quote as current.
+
+- **DraftKings main lines vs the exchange** (daily morning scans, Nov 2 - Dec 1, 2026; 3,977 liquid,
+  exact rows; NBA, NHL, NFL, college football): mean cost 4.66% of stake; 56 rows at least fair;
+  5 cleared the value rule. Of the 21 rows at least 1% better than fair, 14 could be checked at
+  the exchange's closing price: mean +8.2% (t 3.3), 13 positive. Too few to bet on; it is the
+  `lane:slow-line` paper test.
+- **Best price at four NC books** (DK, FD, BetMGM, ESPN BET vs Pinnacle no-vig at the same line; one
+  evening, 280 lines): cost 4.33% at two books, 3.91% at four; none at +2%.
+- **NBA props at four books vs Pinnacle no-vig** (one evening, 688 prices): mean cost 6.5%; two at
+  +4% against Pinnacle, neither against the other books' own no-vig average.
+- **Opening lines** (ESPN's DraftKings open and close, 7,227 regular-season games: NBA and men's
+  college basketball, 2025-26 and 2026-27 to Nov 30). Lines move a lot after opening (totals 2.0-2.7
+  points on average, spreads 1.1-1.75), and after a 2+ point total move the game landed on the
+  move's side of the opener 58-64% of the time: the early edge belongs to whoever knows the side.
+  Betting every opener blindly cost 3-6% at the closing market. Betting the opener on recent form
+  (each team's last-5 residual against the closing line, 5-point threshold, rules fixed before
+  looking) beat the close in neither sport: college 2025-26 ran -5.5% to -7.6%.
+
 ## Forward testing
 
 The only test that can't be overfit is the future. Paper-trade a strategy for a month by logging
