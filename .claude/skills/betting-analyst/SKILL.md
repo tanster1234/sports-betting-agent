@@ -74,8 +74,10 @@ with `--exposed` (see Step 5).
      and a date alone means the end of that day. If the filters leave nothing, the note says so:
      check the names before letting the token expire. Give one bet its `--game` and `--sport`, or
      the ledger's per-game and per-sport caps cannot apply (the output warns). DraftKings prices
-     come from the scan (ESPN carries DraftKings only); for a FanDuel token, ask the user for
-     FanDuel's price on the top 2-3 candidates.
+     come from the scan (ESPN carries DraftKings only); for a FanDuel token, price FanDuel's own
+     lines with `python3 -m betlab shop --scan <scan> --odds <odds rows> --book fanduel` (the lower
+     of the two sharp prices; see `sports-data-ingestion`), or without an Odds API key ask the user
+     for FanDuel's price on the top 2-3 candidates.
    - The best use is usually a near-fair bet between about -150 and +200. A boost b adds about
      b × P(lose) to a fair bet, so longer prices gain more — but the book's margin is usually
      larger on long shots, so check `ev_pct` before the boost, not only after.

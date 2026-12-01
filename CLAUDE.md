@@ -83,7 +83,7 @@ adult user to act on — Claude never places bets.
 ## Development
 
 ```bash
-python3 -m pytest -q          # ~505 tests, ~10 seconds, stdlib + pytest only
+python3 -m pytest -q          # ~515 tests, ~10 seconds, stdlib + pytest only
 ruff check betlab tests       # lint (config in pyproject.toml)
 python3 -m betlab -h          # CLI help
 ```
@@ -115,6 +115,9 @@ python3 -m betlab -h          # CLI help
   anytime-TD board and closing prices from the trade history (`betlab kalshi scan|td|close`) are
   tested offline on real ESPN and Kalshi payloads saved in `tests/fixtures/` (Oct 17-19, 2026) in
   `tests/test_kalshi.py`; network code takes injected `fetch`/`sleep`, so no test touches the network.
+- Book prices against the sharp price (`betlab shop`): the fair-chance rule (the lower of the Kalshi
+  mid and Pinnacle's no-vig price) and the team-name matching are in `betlab/shop.py`, tested in
+  `tests/test_shop.py` on the saved Oct 17 slate plus hand-made Odds API rows.
 - Advice review (`betlab review`): lanes and gates in `betlab/review.py`, golden numbers in
   `tests/test_review.py`. The gate thresholds are fixed in advance: change them with the docs and
   tests together, never because of a recent run.

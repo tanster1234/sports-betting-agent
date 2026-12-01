@@ -98,6 +98,18 @@ regions. The `quota` field reports `x-requests-remaining` — check it before lo
 (Pinnacle ×3, exchanges/low-vig books ×1.5) and lists prices that beat it — the most reliable
 model-free +EV source.
 
+**A book's own prices against the sharp price** (`betlab shop`): the exchange scan prices
+DraftKings' lines only, so a FanDuel token needs FanDuel's prices. Save one pull with the book and
+Pinnacle (`bookmakers=draftkings,fanduel,pinnacle` is one region's cost), then
+```bash
+python3 -m betlab shop --scan scan_nba.json --odds odds.json --odds-key nba --book fanduel --sport nba
+python3 -m betlab shop --odds odds.json --odds-key ncaab --book fanduel --sport ncaab   # no exchange: Pinnacle alone
+```
+The fair chance is the lower of the Kalshi mid and Pinnacle's power no-vig price at the same line;
+with Kalshi alone its bid end (`p_low`); with no scan, Pinnacle alone. Only the same bet at the same
+number is compared (a different number is counted in `missing`), and each candidate carries the
+flags the screens read. The output goes straight into `boost --json` and `quietday --json`.
+
 ## 4. Injuries, lineups, starters
 
 | Sport | Must confirm | Where / when |

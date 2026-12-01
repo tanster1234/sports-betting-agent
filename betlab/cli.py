@@ -302,10 +302,13 @@ def cmd_quietday(a):
         return {**head, "status": "stop_loss", "stop_loss": stop, "label": quietday.LABEL,
                 "message": f"{stop} No quiet-day pick today."}
     raw = sys.stdin.read() if a.json == "-" else open(a.json).read()
-    return {**head, **quietday.pick(json.loads(raw), prof, a.bankroll, quietday.picks_today(bets, tz))}
+    cands = json.loads(raw)
+    if isinstance(cands, dict) and isinstance(cands.get("candidates"), list):      # betlab shop
+        cands = cands["candidates"]
+    return {**head, **quietday.pick(cands, prof, a.bankroll, quietday.picks_today(bets, tz))}
 
 
-_SHAPES = ("a list of candidates, a `kalshi scan` output, or {rows: [...]} from a book-vs-exchange scan")
+_SHAPES = ("a list of candidates, a `shop` or `kalshi scan` output, or {rows: [...]} from a book-vs-exchange scan")
 
 
 def _boost_candidates(data) -> Tuple[List[dict], Dict[str, int]]:
@@ -316,6 +319,8 @@ def _boost_candidates(data) -> Tuple[List[dict], Dict[str, int]]:
     from . import kalshi
     if isinstance(data, list):
         cands = data
+    elif isinstance(data, dict) and isinstance(data.get("candidates"), list):      # betlab shop
+        cands = data["candidates"]
     elif not (isinstance(data, dict) and isinstance(data.get("rows"), list)):
         raise ValueError(f"cannot read candidates from this JSON: give {_SHAPES}")
     else:
@@ -414,6 +419,29 @@ def cmd_boost(a):
             out[k] = out[k][:a.top]
     return {"profile": prof["_source"], **out, "exposed_today": exposed,
             **({"filtered_out": filtered} if filtered else {}), **({"warnings": warn} if warn else {})}
+
+
+def cmd_shop(a):
+    """A book's own prices against the sharp price: candidates for `boost --json` and `quietday --json`."""
+    from . import shop
+    with open(a.odds) as f:
+        odds = json.load(f)
+    if isinstance(odds, dict):
+        key = a.odds_key or ("rows" if "rows" in odds else None)
+        if key is None or not isinstance(odds.get(key), list):
+            raise ValueError(f"--odds holds {sorted(odds)}: name the list of rows with --odds-key")
+        odds = odds[key]
+    if a.scan:
+        with open(a.scan) as f:
+            scan = json.load(f)
+        rows = scan["rows"] if isinstance(scan, dict) else scan
+        if isinstance(scan, dict) and scan.get("rows_total", len(rows)) > len(rows):
+            raise ValueError(f"this scan holds {len(rows)} of its {scan['rows_total']} rows (saved without --all): "
+                             "re-run kalshi scan with --all")
+        return shop.book_candidates(rows, odds, a.book, a.sport, a.sharp)
+    cands = shop.sharp_candidates(odds, a.book, a.sport, a.sharp)
+    return {"book": shop.BOOK_TITLES.get(a.book.lower(), a.book), "candidates": cands,
+            "note": f"No exchange scan: priced off {a.sharp}'s no-vig price at the same line only."}
 
 
 def cmd_kalshi(a):
@@ -1258,6 +1286,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--profile")
     s.add_argument("--bankroll", type=float)
     s.set_defaults(fn=cmd_boost)
+
+    s = sub.add_parser("shop", help="a book's own prices against the sharp price (the lower of the Kalshi mid and "
+                                    "Pinnacle's no-vig price at the same line): candidates for boost and quietday")
+    s.add_argument("--odds", required=True, help="saved Odds API rows (`fetch odds` output, a list, or {key: rows})")
+    s.add_argument("--odds-key", help="the key of the rows when --odds holds several lists, e.g. nba")
+    s.add_argument("--scan", help="saved `kalshi scan --all` output; omit to price off the sharp book alone "
+                                  "(a sport the exchange does not list)")
+    s.add_argument("--book", required=True, help="Odds API bookmaker key, e.g. fanduel or draftkings")
+    s.add_argument("--sport", help="sport tag for the candidates (exposure caps), e.g. nba")
+    s.add_argument("--sharp", default="pinnacle", help="the sharp book in --odds (default pinnacle)")
+    s.set_defaults(fn=cmd_shop)
 
     s = sub.add_parser("kalshi", help="Kalshi exchange as the sharp price: DraftKings main lines vs Kalshi (scan), "
                                       "anytime-TD fair prices and boost thresholds (td), closing price of a "

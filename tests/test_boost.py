@@ -485,7 +485,7 @@ def test_cli_boost_filters_to_the_tokens_games(capsys, tmp_path, monkeypatch):
         "None of the 2 candidates can take this promo (not one of the promo's games: 2). Check --game")
 
 
-@pytest.mark.parametrize("data,msg", [({"candidates": []}, "cannot read candidates"),
+@pytest.mark.parametrize("data,msg", [({"bets": []}, "cannot read candidates"),      # {"candidates": [...]} is `shop` output
                                        ({"rows": [{"player": "Chuba Hubbard", "p_mid": 0.495}]}, "kalshi td rows"),
                                        ({"rows": [{"label": "X", "price": "-110", "p_mid": 0.5}], "rows_total": 9},
                                         "--all")])
