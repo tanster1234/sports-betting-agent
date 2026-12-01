@@ -547,6 +547,27 @@ def test_candidates_carry_the_cautious_end_of_the_price(sb, mk):
     assert K.candidates(rows, sport="NCAAF", conservative=True)[0]["p_win"] == rows[0]["p_low"]
 
 
+def test_lines_doc_keeps_every_scanned_line_for_the_standing_record(sb, mk):
+    """Every line of the day, not only the picks: the morning price against the exchange now, the book's
+    own closing line filled in later.  A line seen in two scans is kept once, as first seen."""
+    out = _scan(sb, mk)
+    doc = K.lines_doc([out, out], "2026-10-17")
+    assert doc["date"] == "2026-10-17" and doc["n"] == 18 == len(doc["rows"])
+    tcu = next(r for r in doc["rows"] if r["label"] == "TCU ML")
+    assert tcu == {"lg": "ncaaf", "game": "TCU @ Baylor", "start": "2026-10-17T23:00Z", "market": "moneyline",
+                   "side": "away", "label": "TCU ML", "line": None, "price": "+170", "p_mid": 0.3515, "p_low": 0.3465,
+                   "ev_mid": -0.051, "liquid": True, "exact": True, "suspect": False, "hrs": 4.9, "gap": -0.0038,
+                   "close": None, "moved": None, "res": None}
+
+
+def test_cli_kalshi_lines(capsys, tmp_path):
+    code, scan = _scan_cli(capsys, "--all")
+    f = tmp_path / "scan.json"
+    f.write_text(json.dumps(scan))
+    code, doc = _cli(capsys, "kalshi", "lines", "--scans", str(f), "--date", "2026-10-17")
+    assert code == 0 and doc["n"] == 18 and doc["rows"][0]["lg"] == "ncaaf" and "source" in doc
+
+
 # ---------------------------------------------------------------------------
 # anytime-TD board
 # ---------------------------------------------------------------------------

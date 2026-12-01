@@ -699,6 +699,29 @@ def candidates(rows: Iterable[dict], sport: Optional[str] = None, conservative: 
              "exact_strike": r["exact"], "liquid": r["liquid"], "suspect": bool(r.get("suspect"))} for r in rows]
 
 
+def lines_doc(scans: Sequence[dict], date: str) -> dict:
+    """One day's scanned lines as a compact document for the standing record: every line, not only the
+    picks.  Each row holds the morning price against the exchange; ``close`` (the value of that price
+    at the book's own closing line), ``moved`` and ``res`` are filled in once the game is over.  A line
+    seen in several scans is kept once, as first seen.  This is the data behind the slow-lines test:
+    in Nov 2026 the value at the close rose with ``ev_mid`` in every bucket."""
+    rows: List[dict] = []
+    seen = set()
+    for scan in scans:
+        for r in scan.get("rows") or []:
+            key = (scan.get("league"), r["game"], r["start"], r["market"], r["side"], r["line"])
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append({"lg": scan.get("league"), "game": r["game"], "start": r["start"], "market": r["market"],
+                         "side": r["side"], "label": r["label"], "line": r["line"], "price": r["price"],
+                         "p_mid": r["p_mid"], "p_low": r["p_low"], "ev_mid": r["ev_mid"], "liquid": bool(r["liquid"]),
+                         "exact": bool(r["exact"]), "suspect": bool(r.get("suspect")), "hrs": r.get("hours_to_start"),
+                         "gap": r.get("gap"), "close": None, "moved": None, "res": None})
+    return {"date": date, "source": "morning scan: the book's main lines vs the exchange; close = value of the morning "
+                                    "price at the book's own closing line", "n": len(rows), "rows": rows}
+
+
 # ---------------------------------------------------------------------------
 # network wrappers
 # ---------------------------------------------------------------------------

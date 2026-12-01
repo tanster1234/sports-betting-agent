@@ -76,7 +76,8 @@ primary metric.
 ## Already tested (don't re-run blind)
 
 Run here on Dec 1, 2026; the data is not bundled, so these are findings to check, not numbers to
-quote as current.
+quote as current. The scripts and the designs written before the runs are in
+`scripts/research/2026-12-01-no-boost/`.
 
 - **DraftKings main lines vs the exchange** (daily morning scans, Nov 2 - Dec 1, 2026; 3,977 liquid,
   exact rows; NBA, NHL, NFL, college football): mean cost 4.66% of stake; 56 rows at least fair;
@@ -109,3 +110,10 @@ quote as current.
 The only test that can't be overfit is the future. Paper-trade a strategy for a month by logging
 every qualifying bet with `ledger add` (tag `--tags paper`) and recording closes; then `report`.
 Promote it to real money only with positive CLV over 100+ bets.
+
+**The standing record of every line.** A paper test of picks alone has no comparison group. Each
+day, keep every scanned line, not only the picks: `python3 -m betlab kalshi lines --scans <the day's
+scan files> --date YYYY-MM-DD` gives one compact document (the morning price against the exchange,
+with `close`, `moved` and `res` to fill in from the book's own closing line once the games are
+over). Stored one per day, it shows whether value at the close keeps rising with the morning gap,
+which is the evidence the `lane:slow-line` test rests on.

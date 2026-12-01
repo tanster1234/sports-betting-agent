@@ -470,6 +470,14 @@ def cmd_kalshi(a):
             if a.top:                                  # 0 = all, as in boost
                 out["rows"] = out["rows"][: a.top]
         return {"profile": prof["_source"], **out}
+    if a.action == "lines":
+        if not (a.scans and a.date):
+            raise ValueError("lines needs --scans (saved `kalshi scan --all` outputs) and --date YYYY-MM-DD")
+        scans = []
+        for path in a.scans:
+            with open(path) as f:
+                scans.append(json.load(f))
+        return kalshi.lines_doc(scans, a.date)
     if a.action == "close":
         if not (a.ticker and a.before):
             raise ValueError("close needs --ticker (one per leg, TICKER:no for the NO side) and --before "
@@ -1300,9 +1308,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("kalshi", help="Kalshi exchange as the sharp price: DraftKings main lines vs Kalshi (scan), "
                                       "anytime-TD fair prices and boost thresholds (td), closing price of a "
-                                      "pick from the trade history (close)")
-    s.add_argument("action", choices=["scan", "td", "close"])
+                                      "pick from the trade history (close), a day's scanned lines as one "
+                                      "record (lines)")
+    s.add_argument("action", choices=["scan", "td", "close", "lines"])
     s.add_argument("--league", choices=["mlb", "nba", "ncaaf", "nfl", "nhl", "wnba"], help="scan: league")
+    s.add_argument("--scans", nargs="+", help="lines: saved `kalshi scan --all` outputs of one day, to keep every "
+                                              "scanned line as one record (with --date YYYY-MM-DD)")
     s.add_argument("--ticker", nargs="+", help="close: Kalshi market ticker(s), one per leg; TICKER:no for the "
                                                "NO side (e.g. an under)")
     s.add_argument("--before", help="close: the game start (ISO); the last trade before it is the closing price")
