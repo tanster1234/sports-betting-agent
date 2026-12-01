@@ -80,8 +80,11 @@ quote as current.
 
 - **DraftKings main lines vs the exchange** (daily morning scans, Nov 2 - Dec 1, 2026; 3,977 liquid,
   exact rows; NBA, NHL, NFL, college football): mean cost 4.66% of stake; 56 rows at least fair;
-  5 cleared the value rule. Of the 21 rows at least 1% better than fair, 14 could be checked at
-  the exchange's closing price: mean +8.2% (t 3.3), 13 positive. Too few to bet on; it is the
+  5 cleared the value rule. The exchange leads DraftKings: against DraftKings' OWN closing price
+  (ESPN), value at the close rose with the morning gap in every bucket (6%+ worse: -6.3%; 3-6%
+  worse: -4.3%; 0-3% worse: -2.5%; 0-1% better: +0.3%; 1%+ better: +5.8%, t 3.2, n 20, 15
+  positive; slope 0.40, t 12, n 3,863). Against the exchange's last trade, the 14 checkable rows
+  of the 1%+ group averaged +8.2% (13 positive). Twenty rows is too few to bet on; it is the
   `lane:slow-line` paper test.
 - **Best price at four NC books** (DK, FD, BetMGM, ESPN BET vs Pinnacle no-vig at the same line; one
   evening, 280 lines): cost 4.33% at two books, 3.91% at four; none at +2%.
@@ -93,7 +96,13 @@ quote as current.
   move's side of the opener 58-64% of the time: the early edge belongs to whoever knows the side.
   Betting every opener blindly cost 3-6% at the closing market. Betting the opener on recent form
   (each team's last-5 residual against the closing line, 5-point threshold, rules fixed before
-  looking) beat the close in neither sport: college 2025-26 ran -5.5% to -7.6%.
+  looking) beat the close in neither sport: college 2025-26 ran -5.5% to -7.6%. The Kalman ratings
+  with the project's NBA / NCAAB figures (no fitting; EV bar 2%; model weights 0.15/0.20, 0.35 and
+  raw; discovery Jan-Apr 2026, check Nov 2026) passed in no sport, market or weight. One cell was
+  positive: college totals Jan-Apr 2026, +2.0% at the close (t 2.6, 256 bets) at the profile weight
+  and +0.9% (t 2.5, 1,037 bets) at 0.35; the same rule ran -5.6% and -7.2% in Nov 2026, when
+  carried-over ratings are stale. ESPN holds no lines before late Nov 2025, so a like-for-like
+  re-test is not possible: paper-test it from January before believing it.
 
 ## Forward testing
 
