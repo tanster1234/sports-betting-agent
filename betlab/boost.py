@@ -252,6 +252,11 @@ def _decimal(c: dict, price_key: str = "price", dec_key: str = "decimal") -> Opt
     return None
 
 
+def _push(c: dict) -> float:
+    """A bet's push probability: ``p_push``, or ``push`` as a scan row names it."""
+    return float(c.get("p_push", c.get("push")) or 0.0)
+
+
 def _american(d: Optional[float]) -> Optional[str]:
     return format_american(decimal_to_american(d)) if d is not None and d > 1.0 + 1e-9 else None
 
@@ -276,15 +281,21 @@ def _priced(c: dict) -> dict:
     if not legs:
         if d is None or c.get("p_win") is None:
             raise ValueError("needs p_win and a price (or decimal)")
-        return _checked({"p_win": float(c["p_win"]), "p_push": float(c.get("p_push") or 0.0), "decimal": d,
+        return _checked({"p_win": float(c["p_win"]), "p_push": _push(c), "decimal": d,
                          "market": market, "n_legs": 1})
-    if any(float(leg.get("p_push") or 0.0) > 0 for leg in legs):
+    if any(_push(leg) > 0 for leg in legs):
         raise ValueError("a parlay leg can push, which changes the payout: drop it or bet it as a single")
-    games = [leg["game"] for leg in legs if leg.get("game")]
-    if len(set(games)) < len(games) and (c.get("p_win") is None or d is None):
-        # neither the product of the legs' chances nor of their prices: the book prices an SGP itself
-        raise ValueError("same-game legs are correlated: supply the joint p_win (betlab parlay --corr or "
-                         "betlab slips) and the book's SGP price")
+    if len(legs) > 1 and (c.get("p_win") is None or d is None):
+        from .kalshi import game_key  # kalshi imports this module, so import late
+        # the product of the legs' chances and prices holds only for legs in different games
+        games = [game_key(leg.get("game")) for leg in legs]
+        if not all(games):
+            raise ValueError("a parlay leg has no game, so legs in the same game cannot be ruled out: name "
+                             "each leg's game, or supply the joint p_win and the book's price")
+        if len(set(games)) < len(games):         # one game however it is written ('A @ B', 'B vs A')
+            # neither the product of the legs' chances nor of their prices: the book prices an SGP itself
+            raise ValueError("same-game legs are correlated: supply the joint p_win (betlab parlay --corr or "
+                             "betlab slips) and the book's SGP price")
     if d is None:
         decs = [_decimal(leg) for leg in legs]
         if None in decs:
@@ -298,7 +309,7 @@ def _priced(c: dict) -> dict:
         p = math.prod(float(leg["p_win"]) for leg in legs)
     if len(legs) > 1 and market not in MULTI_LEG:
         market = "parlay"
-    return _checked({"p_win": p, "p_push": float(c.get("p_push") or 0.0), "decimal": d, "market": market,
+    return _checked({"p_win": p, "p_push": _push(c), "decimal": d, "market": market,
                      "n_legs": len(legs)})
 
 

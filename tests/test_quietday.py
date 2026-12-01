@@ -1,5 +1,6 @@
 import json
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -9,6 +10,7 @@ from betlab.profile import DEFAULTS, validate
 from betlab.quietday import pick, picks_today, stake_for
 from betlab.report import performance_report, render_markdown
 
+EXAMPLE = str(Path(__file__).resolve().parent.parent / "config" / "profile.example.json")
 ON = dict(DEFAULTS, bankroll=185.98, quiet_day_pick={**DEFAULTS["quiet_day_pick"], "enabled": True})
 
 # Oct 8, 2026 (Pinnacle no-vig): Guardians 52.1% at FanDuel -112, White Sox 47.9% at DraftKings -102.
@@ -47,6 +49,29 @@ def test_no_pick_when_even_the_cheapest_costs_too_much():
     dear = {"label": "Over 48.5", "price": -118, "p_win": 0.5, "market": "total"}
     out = pick([dear], ON)
     assert out["status"] == "none" and "3% limit" in out["message"]
+
+
+def test_a_thin_or_interpolated_fair_price_is_not_a_quiet_day_pick():
+    """A thin quote, or a line between two strikes, is not a fair price: never the pick, never a value bet."""
+    thin = {"label": "TCU ML", "price": 150, "p_win": 0.45, "market": "moneyline", "liquid": False}
+    between = {"label": "Under 233.5", "price": -105, "p_win": 0.53, "market": "total", "exact_strike": False}
+    out = pick([thin, between, GUARDIANS], ON)
+    assert out["status"] == "pick" and out["pick"]["label"] == "Guardians ML"
+    assert [r["label"] for r in out["rejected"]] == ["TCU ML", "Under 233.5"]
+    assert "thin" in out["rejected"][0]["reason"] and "between two" in out["rejected"][1]["reason"]
+    assert pick([thin], ON)["status"] == "none"
+    odd = {"label": "Wrong game?", "price": 150, "p_win": 0.45, "market": "moneyline", "suspect": True}
+    out = pick([odd, GUARDIANS], ON)
+    assert out["pick"]["label"] == "Guardians ML" and "disagree" in out["rejected"][0]["reason"]
+
+
+def test_value_is_judged_at_the_cautious_end_of_the_sharp_price():
+    """+105 at a 50% mid looks like +2.5%, over the 2% bar; at the 48.5% bid end it costs 0.6%."""
+    c = {"label": "Bucs +9.5", "price": 105, "p_win": 0.50, "p_low": 0.485, "market": "spread"}
+    out = pick([c], ON)
+    assert out["status"] == "pick" and out["pick"]["label"] == "Bucs +9.5"
+    assert "not a value bet" in out["message"] and "below the value bar" not in out["message"]
+    assert pick([dict(c, p_low=0.50)], ON)["status"] == "value"
 
 
 def test_one_a_day_and_off_by_default():
@@ -97,3 +122,16 @@ def test_cli_quietday(tmp_path, capsys):
     out = json.loads(capsys.readouterr().out)
     assert code == 0 and out["status"] == "pick" and out["pick"]["label"] == "Guardians ML"
     assert out["pick"]["stake"] == 2.0 and out["bankroll"] == 185.98
+
+
+def test_cli_quietday_gives_no_pick_on_a_stop_loss_day(tmp_path, capsys):
+    L = Ledger(str(tmp_path / "bets.jsonl"))
+    b = L.place(sport="NBA", event="BOS @ DAL", market="spread", selection="DAL +4.5", price=-110, stake=16)
+    L.settle(b["bet_id"], "loss")                                       # -$16 today: past the 5% daily stop
+    f = tmp_path / "cands.json"
+    f.write_text(json.dumps([GUARDIANS, WHITE_SOX]))
+    code = main(["quietday", "--json", str(f), "--bankroll", "185.98", "--profile", EXAMPLE,
+                 "--ledger", str(tmp_path / "bets.jsonl")])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["status"] == "stop_loss" and "pick" not in out
+    assert "daily stop-loss" in out["stop_loss"] and "No quiet-day pick" in out["message"]

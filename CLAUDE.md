@@ -83,7 +83,7 @@ adult user to act on — Claude never places bets.
 ## Development
 
 ```bash
-python3 -m pytest -q          # ~490 tests, ~10 seconds, stdlib + pytest only
+python3 -m pytest -q          # ~505 tests, ~10 seconds, stdlib + pytest only
 ruff check betlab tests       # lint (config in pyproject.toml)
 python3 -m betlab -h          # CLI help
 ```

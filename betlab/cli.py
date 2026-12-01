@@ -291,42 +291,55 @@ def cmd_ledger(a):
 
 def cmd_quietday(a):
     from . import quietday
+    from .report import stop_loss_hit
     L, prof = _ledger(a)
+    bank = a.bankroll or prof["bankroll"]
+    tz = prof.get("timezone") or "America/New_York"
+    bets = L.bets()
+    head = {"bankroll": bank, "profile": prof["_source"]}
+    stop = stop_loss_hit(bets, prof, bank, tz)
+    if stop:                                       # a bet with no edge is no reason to resume betting
+        return {**head, "status": "stop_loss", "stop_loss": stop, "label": quietday.LABEL,
+                "message": f"{stop} No quiet-day pick today."}
     raw = sys.stdin.read() if a.json == "-" else open(a.json).read()
-    done = quietday.picks_today(L.bets(), prof.get("timezone") or "America/New_York")
-    return {"bankroll": a.bankroll or prof["bankroll"], "profile": prof["_source"],
-            **quietday.pick(json.loads(raw), prof, a.bankroll, done)}
+    return {**head, **quietday.pick(json.loads(raw), prof, a.bankroll, quietday.picks_today(bets, tz))}
 
 
 _SHAPES = ("a list of candidates, a `kalshi scan` output, or {rows: [...]} from a book-vs-exchange scan")
 
 
 def _boost_candidates(data) -> Tuple[List[dict], Dict[str, int]]:
-    """Candidates from a list, a ``kalshi scan`` output or a scan's {rows: [...]}, and the scan rows
-    left out: a thin quote, or a line interpolated between strikes, is not a fair price to bet on."""
+    """Candidates from a list, a ``kalshi scan`` output or a scan's {rows: [...]}, and the ones left
+    out: a thin quote, or a line interpolated between strikes, is not a fair price to bet on (a
+    list's candidates and parlay legs are judged by their own ``liquid`` / ``exact_strike`` flags)."""
     from . import boost as B
     from . import kalshi
     if isinstance(data, list):
-        return data, {}
-    if not (isinstance(data, dict) and isinstance(data.get("rows"), list)):
+        cands = data
+    elif not (isinstance(data, dict) and isinstance(data.get("rows"), list)):
         raise ValueError(f"cannot read candidates from this JSON: give {_SHAPES}")
-    rows = data["rows"]
-    if any("player" in r and "price" not in r for r in rows):
-        raise ValueError("kalshi td rows have no book price: price one player with --p <p_low> "
-                         "--price <DraftKings price> --market prop --game \"<game>\" --sport nfl")
-    if any("label" in r and "price" in r and "p_mid" in r for r in rows):     # betlab kalshi scan
-        if data.get("rows_total", len(rows)) > len(rows):
-            raise ValueError(f"this scan holds {len(rows)} of its {data['rows_total']} rows (saved without "
-                             "--all), so the token's best use may be missing: re-run kalshi scan with --all")
-        # judge at the bid end of the band, as the scan does
-        cands = kalshi.candidates(rows, data.get("league"), conservative=True)
     else:
-        cands = B.from_scan_rows(rows)
+        rows = data["rows"]
+        if any("player" in r and "price" not in r for r in rows):
+            raise ValueError("kalshi td rows have no book price: price one player with --p <p_low> "
+                             "--price <DraftKings price> --market prop --game \"<game>\" --sport nfl")
+        if any("label" in r and "price" in r and "p_mid" in r for r in rows):     # betlab kalshi scan
+            if data.get("rows_total", len(rows)) > len(rows):
+                raise ValueError(f"this scan holds {len(rows)} of its {data['rows_total']} rows (saved without "
+                                 "--all), so the token's best use may be missing: re-run kalshi scan with --all")
+            # judge at the bid end of the band, as the scan does
+            cands = kalshi.candidates(rows, data.get("league"), conservative=True)
+        else:
+            cands = B.from_scan_rows(rows)
     kept: List[dict] = []
     dropped: Dict[str, int] = {}
-    for c in cands:     # the scan's own value rule: liquid quotes and exact strikes only
-        why = ("thin Kalshi quote (not a fair price)" if c.get("liquid") is False else
-               "line between two Kalshi strikes (interpolated)" if c.get("exact_strike") is False else None)
+    for c in cands:     # the scan's own value rule, for a bet or any leg of a parlay: liquid quotes, exact strikes
+        parts = [c, *(c.get("legs") or [])]
+        why = ("thin Kalshi quote (not a fair price)" if any(x.get("liquid") is False for x in parts) else
+               "line between two Kalshi strikes (interpolated)"
+               if any(x.get("exact_strike") is False for x in parts) else
+               "exchange price over 5 points from the book's own (check the game, the line and the news)"
+               if any(x.get("suspect") is True for x in parts) else None)
         if why:
             dropped[why] = dropped.get(why, 0) + 1
         else:

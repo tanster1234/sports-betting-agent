@@ -459,9 +459,33 @@ def exposure(legs: Dict[str, List[Leg]], tickets: Sequence[dict], model: Optiona
     return out
 
 
+SIDED = ("ml", "spread", "runline", "team_total", "f5_ml", "f5_runline")
+
+
+def missing_detail(leg: Leg) -> Optional[str]:
+    """What a same-game leg lacks before its links to the game can be trusted, if anything.
+
+    A touchdown leg without a position would be linked like a running back's, a leg without a team
+    side loses its link to the result and to its teammates, and a football stat the model does not
+    know is treated as unrelated: each one moves the joint chance, usually up."""
+    if leg.league in FOOTBALL and leg.is_player:
+        if leg.stat not in NFL_STATS:
+            return f"stat {leg.stat!r} is not one the football model knows ({', '.join(NFL_STATS)})"
+        if NFL_STATS[leg.stat] == "td" and not leg.position:
+            return "no position (QB, RB, WR or TE) for a touchdown leg"
+    if (leg.market in SIDED or (leg.is_player and leg.league in FOOTBALL)) and _side_sign(leg) is None:
+        return "team side unknown (give team with home and away, or team_side)"
+    return None
+
+
 def check(tickets: Sequence[dict], resolver: Optional[Callable[[List[Leg]], None]] = None, sims: int = 40000,
           model: Optional[dict] = None) -> dict:
-    """Full report for a set of tickets (open ones already placed + any proposed)."""
+    """Full report for a set of tickets (open ones already placed + any proposed).
+
+    A ticket with two or more legs in one game gets its chance (``p_cash``) only when every such
+    leg is fully described (``incomplete`` lists what is missing), and its ``ev_per_dollar`` only
+    at the app's own price for the ticket (``odds``): the product of the legs' prices is not a price
+    any book offers for one game."""
     model = model or football_model()
     tickets = [dict(t, id=str(t.get("id") or f"ticket{i + 1}")) for i, t in enumerate(tickets)]
     legs = {t["id"]: legs_of(t) for t in tickets}
@@ -479,8 +503,16 @@ def check(tickets: Sequence[dict], resolver: Optional[Callable[[List[Leg]], None
             "one_story": coh, "weakest_leg": weakest.short() if weakest else None})
     sim = simulate(tickets, legs, sims, model=model)
     by_t = {s["ticket"]: s for s in sim["tickets"]}
+    priced = {t["id"] for t in tickets if t.get("odds") is not None or t.get("price") is not None}
     for p in per:
         p.update({k: by_t[p["ticket"]][k] for k in ("p_cash", "p_cash_if_independent", "ev_per_dollar")})
+        ls = legs[p["ticket"]]
+        same_game = [x for x in ls if x.event and sum(y.event == x.event for y in ls) > 1]
+        p["incomplete"] = [f"{x.short()}: {why}" for x in same_game for why in [missing_detail(x)] if why]
+        if p["incomplete"]:
+            p["p_cash"] = p["ev_per_dollar"] = None
+        elif same_game and p["ticket"] not in priced:
+            p["ev_per_dollar"] = None
     ex = exposure(legs, tickets, model)
     notes = []
     labels = {t["id"]: ticket_label(t) for t in tickets}
@@ -490,6 +522,9 @@ def check(tickets: Sequence[dict], resolver: Optional[Callable[[List[Leg]], None
             if pr["verdict"] == "pull against each other":
                 notes.append(f"{labels[p['ticket']][0].upper() + labels[p['ticket']][1:]}: {pr['legs'][0]} wants {pr['needs'][0]}; {pr['legs'][1]} wants "
                              f"{pr['needs'][1]} — they pull against each other.")
+        if p["incomplete"]:
+            notes.append(f"{labels[p['ticket']][0].upper() + labels[p['ticket']][1:]}: no same-game chance until its legs "
+                         f"are fully described ({'; '.join(p['incomplete'])}).")
     for e in ex:
         if e["type"] in ("same leg", "same player", "opposite sides"):
             notes.append(e["note"] + ".")

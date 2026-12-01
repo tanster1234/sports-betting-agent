@@ -77,6 +77,11 @@ errors; keep any hand-written calls just as slow.
   interpolates bids and asks separately and keeps the thinner neighbour's volume; an interpolated
   line gets a fair price but is never called value. NFL and college spreads use exact strikes
   only, since margins pile up on 3 and 7.
+- **Too good to be true.** Each row carries the book's own no-vig chance (`book_p`) and its
+  distance from the Kalshi mid (`gap`). On all 3,972 liquid, exact rows scanned Nov 2 - Dec 1,
+  2026 the two were within 5 points (median 0.75, 99% within 2.9). A wider gap is flagged
+  `suspect` and is never value: it far more likely means the wrong game, team or line, or news
+  one side has not priced. Check those before trusting either number.
 
 ## 3. Multi-book odds (The Odds API — needs `ODDS_API_KEY`)
 

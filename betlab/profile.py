@@ -112,14 +112,44 @@ def stake_limits(p: dict) -> StakeLimits:
     return StakeLimits.from_profile(p)
 
 
+# Other spellings of the markets in ``min_ev`` (slip legs, The Odds API keys, plain words).
+MARKET_ALIASES = {
+    "ml": "moneyline", "h2h": "moneyline", "moneylines": "moneyline",
+    "spreads": "spread", "runline": "spread", "run_line": "spread", "puckline": "spread", "puck_line": "spread",
+    "handicap": "spread", "alt_spread": "spread", "alternate_spreads": "spread",
+    "totals": "total", "alt_total": "total", "alternate_totals": "total", "over_under": "total",
+    "team_totals": "team_total",
+    "props": "prop", "player": "prop", "td": "prop", "anytime_td": "prop",
+    "parlays": "parlay",
+    "sgps": "sgp", "sgpx": "sgp", "same_game_parlay": "sgp",
+    "futures": "future", "outright": "future",
+}
+_PERIOD = ("period", "1h", "2h", "1q", "2q", "3q", "4q", "f5", "half", "quarter")
+
+
+def market_key(market: str) -> str:
+    """The ``min_ev`` key a market name means: 'ML' -> moneyline, 'props' -> prop, 'same-game parlay' -> sgp,
+    '1h_spread' or 'totals_1st_5_innings' -> period.  A name it cannot read is returned as it came."""
+    m = str(market or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if m in MARKET_ALIASES:
+        return MARKET_ALIASES[m]
+    if m.startswith("player_"):
+        return "prop"
+    if m.startswith(_PERIOD) or "_1st_" in m:
+        return "period"
+    return m
+
+
 def min_ev_for(p: dict, market: str) -> float:
-    m = market.lower()
-    table = p.get("min_ev", {})
+    """The value bar for a market.  A name that is not a known market is an error, never the lowest bar:
+    a typo must not make a prop or a parlay easier to pass."""
+    m = market_key(market)
+    table = p.get("min_ev") or {}
     if m in table:
         return float(table[m])
-    if m.startswith("period"):
-        return float(table.get("period", 0.03))
-    return float(table.get("spread", 0.02))
+    if m in DEFAULTS["min_ev"]:
+        return float(DEFAULTS["min_ev"][m])
+    raise ValueError(f"unknown market {market!r} for the value bar: use one of {', '.join(sorted(DEFAULTS['min_ev']))}")
 
 
 def model_weight_for(p: dict, sport: str, market: str) -> float:

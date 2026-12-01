@@ -73,6 +73,10 @@ WINDOW_H = 36.0
 GAME_H = 3.0              # Kalshi's occurrence is about the start plus 3 h (KXMLBGAME, KXNFLGAME, KXNFLTD)
 MAX_WIDTH = 0.02
 MIN_VOLUME = 500.0
+# The exchange mid and the book's own no-vig price sat within 5 points of each other on all 3,972 liquid,
+# exact rows scanned Nov 2 - Dec 1, 2026 (median 0.75, 99% within 2.9).  A wider gap is far more likely a
+# wrong game, team or line, or news one side has not priced, than an edge: the row is flagged, never value.
+MAX_BOOK_GAP = 0.05
 DAY_CUTOFF_H = 4          # a betting day runs to 4 AM Eastern, so late games stay on their day
 TRADING = (None, "active", "open")
 
@@ -513,8 +517,18 @@ def espn_games(scoreboard: dict) -> List[dict]:
     return games
 
 
-def _row(game: dict, market: str, side: str, label: str, line: Optional[float], price, fair: dict,
+def _book_p(price, other) -> Optional[float]:
+    """The book's own no-vig chance of ``price`` from its two-way market (pushes aside); None without both."""
+    try:
+        a, b = 1.0 / american_to_decimal(price), 1.0 / american_to_decimal(other)
+    except (OddsError, TypeError, ValueError, ZeroDivisionError):
+        return None
+    return a / (a + b)
+
+
+def _row(game: dict, market: str, side: str, label: str, line: Optional[float], price, other, fair: dict,
          event: str, profile: dict, max_width: float, min_volume: float) -> Optional[dict]:
+    """One priced line; ``other`` is the book's price on the other side, for the cross-check."""
     try:
         d = american_to_decimal(price)
         push = fair["push"]
@@ -523,6 +537,9 @@ def _row(game: dict, market: str, side: str, label: str, line: Optional[float], 
         return None
     bar = min_ev_for(profile, market)
     liq = liquid(fair["width"], fair["volume"], fair["trading"], max_width, min_volume)
+    book = _book_p(price, other)
+    gap = None if book is None or push >= 1 else fair["p_mid"] / (1.0 - push) - book
+    suspect = gap is not None and abs(gap) > MAX_BOOK_GAP
     return {"game": game["label"], "start": game["start"], "market": market, "side": side, "label": label,
             "line": line, "book": game["book"], "price": format_american(price), "decimal": round(d, 4),
             "p_mid": round(fair["p_mid"], 4), "p_low": round(fair["p_low"], 4), "p_high": round(fair["p_high"], 4),
@@ -531,7 +548,9 @@ def _row(game: dict, market: str, side: str, label: str, line: Optional[float], 
             "bet_only_at": _worst_price(fair["p_low"], bar, push),
             "kalshi_event": event, "strikes": fair["strikes"], "exact": fair["exact"],
             "width": round(fair["width"], 4), "volume": round(fair["volume"]),
-            "liquid": liq, "value": bool(liq and fair["exact"] and ev_low >= bar)}
+            "book_p": None if book is None else round(book, 4), "gap": None if gap is None else round(gap, 4),
+            "suspect": suspect,
+            "liquid": liq, "value": bool(liq and fair["exact"] and not suspect and ev_low >= bar)}
 
 
 def _game_rows(game: dict, matched: Dict[str, dict], cfg: dict, profile: dict, max_width: float,
@@ -559,9 +578,9 @@ def _game_rows(game: dict, matched: Dict[str, dict], cfg: dict, profile: dict, m
         if f is None:
             gaps.append(("moneyline", "Kalshi quote missing or one-sided"))
         else:
-            for side in ("home", "away"):
-                add("moneyline", side, f"{name[side]} ML", None, px.get(f"ml_{side}"), f[side],
-                    matched["game"]["event_ticker"])
+            for side, opp in (("home", "away"), ("away", "home")):
+                add("moneyline", side, f"{name[side]} ML", None, px.get(f"ml_{side}"), px.get(f"ml_{opp}"),
+                    f[side], matched["game"]["event_ticker"])
     if "spread" in matched and px.get("spread_home") not in (None, 0):
         ladders: Dict[str, Dict[float, dict]] = {"home": {}, "away": {}}
         team: Dict[str, str] = {}                  # ticker -> team in "<team> wins by over N"
@@ -582,8 +601,9 @@ def _game_rows(game: dict, matched: Dict[str, dict], cfg: dict, profile: dict, m
             gaps.append(("spread", f"no Kalshi strike for {name[fav]} by {n:g} (gap {cfg.get('gap_spread', GAP):g})"))
         else:
             ev_t = matched["spread"]["event_ticker"]
-            add("spread", fav, f"{name[fav]} {-n:+g}", -n, px.get(f"spread_price_{fav}"), f["over"], ev_t)
-            add("spread", dog, f"{name[dog]} {n:+g}", n, px.get(f"spread_price_{dog}"), f["under"], ev_t)
+            pf, pd = px.get(f"spread_price_{fav}"), px.get(f"spread_price_{dog}")
+            add("spread", fav, f"{name[fav]} {-n:+g}", -n, pf, pd, f["over"], ev_t)
+            add("spread", dog, f"{name[dog]} {n:+g}", n, pd, pf, f["under"], ev_t)
     if "total" in matched and px.get("total") is not None:
         ladder = {}
         for m in matched["total"]["markets"]:
@@ -595,9 +615,9 @@ def _game_rows(game: dict, matched: Dict[str, dict], cfg: dict, profile: dict, m
         if f is None:
             gaps.append(("total", f"no Kalshi strike for {t:g} (gap {cfg.get('gap_total', GAP):g})"))
         else:
-            for side in ("over", "under"):
-                add("total", side, f"{side.title()} {t:g}", t, px.get(f"{side}_price"), f[side],
-                    matched["total"]["event_ticker"])
+            for side, opp in (("over", "under"), ("under", "over")):
+                add("total", side, f"{side.title()} {t:g}", t, px.get(f"{side}_price"), px.get(f"{opp}_price"),
+                    f[side], matched["total"]["event_ticker"])
     return rows, gaps
 
 
@@ -660,7 +680,9 @@ def scan_games(league: str, espn_scoreboard_json: dict, markets_by_series, profi
     return {"league": league.lower(), "as_of": now_iso, "rows": rows, "value": [r for r in rows if r["value"]],
             "unmatched": unmatched, "skipped_not_pregame": skipped,
             "rules": {"liquid": f"width <= {max_width:g} and volume >= {min_volume:g}",
-                      "value": "liquid, exact Kalshi strikes and ev_low >= profile min_ev for the market",
+                      "value": "liquid, exact Kalshi strikes, ev_low >= profile min_ev for the market, and the "
+                               f"Kalshi mid within {100 * MAX_BOOK_GAP:g} points of the book's own no-vig price "
+                               "(a wider gap is flagged suspect: check the game, the line and the news)",
                       "match": f"team names (partial names need an ESPN abbreviation in the ticker) and "
                                f"occurrence within ±{window_h:g} h of kickoff; one event per game"}}
 
@@ -668,12 +690,13 @@ def scan_games(league: str, espn_scoreboard_json: dict, markets_by_series, profi
 def candidates(rows: Iterable[dict], sport: Optional[str] = None, conservative: bool = False) -> List[dict]:
     """Scan rows in the quiet-day / boost candidate format.  ``p_win`` is the Kalshi mid, or with
     ``conservative`` the side's ``p_low`` (the bid end of the band), the probability the scan's value
-    rule and the TD board's boost prices use; ``p_mid`` rides along either way."""
+    rule and the TD board's boost prices use; ``p_mid`` and ``p_low`` ride along either way."""
     key, src = ("p_low", "Kalshi bid side") if conservative else ("p_mid", "Kalshi mid")
     return [{"label": r["label"], "game": r["game"], "sport": sport, "market": r["market"], "price": r["price"],
-             "p_win": r[key], "p_mid": r["p_mid"], "p_push": r["push"], "book": r["book"], "start": r["start"],
+             "p_win": r[key], "p_mid": r["p_mid"], "p_low": r["p_low"], "p_push": r["push"], "book": r["book"],
+             "start": r["start"],
              "fair_source": f"{src} {r['kalshi_event']}", "kalshi_vol": r["volume"],
-             "exact_strike": r["exact"], "liquid": r["liquid"]} for r in rows]
+             "exact_strike": r["exact"], "liquid": r["liquid"], "suspect": bool(r.get("suspect"))} for r in rows]
 
 
 # ---------------------------------------------------------------------------

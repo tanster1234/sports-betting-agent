@@ -155,6 +155,32 @@ def test_parlay_legs_that_can_push_are_refused():
     assert out["ranked"] == [] and "can push" in out["ineligible"][0]["reason"]
 
 
+def test_same_game_legs_are_found_however_the_game_is_written():
+    """'TCU @ Baylor' and 'Baylor vs TCU' are one game: the product of the legs is not its chance."""
+    legs = [{"p_win": 0.5, "price": -110, "game": "TCU @ Baylor"},
+            {"p_win": 0.55, "price": -120, "game": "Baylor vs TCU"}]
+    out = rank_for_token([{"label": "SGP", "legs": legs}], 0.5, USER)
+    assert out["best"] is None and out["ranked"] == [] and out["below_bar"] == []
+    assert "same-game legs are correlated" in out["ineligible"][0]["reason"]
+
+
+def test_a_parlay_leg_without_a_game_is_not_priced_as_independent():
+    legs = [{"p_win": 0.5, "price": -110, "game": "g1"}, {"p_win": 0.5, "price": -110}]
+    out = rank_for_token([{"label": "2-leg", "legs": legs}], 0.5, USER)
+    assert out["best"] is None and out["ranked"] == [] and out["below_bar"] == []
+    assert "no game" in out["ineligible"][0]["reason"]
+    # the joint chance and the book's own price need no leg games
+    ok = rank_for_token([{"label": "2-leg", "legs": legs, "p_win": 0.25, "price": 264}], 0.5, USER)
+    assert ok["best"]["label"] == "2-leg" and ok["best"]["p_win"] == 0.25
+
+
+def test_a_parlay_leg_that_can_push_is_refused_when_a_scan_row_calls_it_push():
+    legs = [{"p_win": 0.48, "push": 0.04, "price": -110, "game": "g1"},
+            {"p_win": 0.5, "price": -110, "game": "g2"}]
+    out = rank_for_token([{"label": "2-leg", "legs": legs}], 0.5, USER)
+    assert out["ranked"] == [] and "can push" in out["ineligible"][0]["reason"]
+
+
 def test_minimum_odds():
     cands = [{"label": "Fav -250", "price": -250, "p_win": 0.72},
              {"label": "Fav -200", "price": -200, "p_win": 0.67}]
@@ -371,6 +397,26 @@ def test_cli_boost_reads_todays_exposure_and_stop_loss(capsys, tmp_path):
     code, out = _boost_cli(capsys, tmp_path, "--p", "0.5", "--price", "-110", "--boost", "50%", "--bankroll", "175.98")
     assert code == 0 and out["best"] is None and "daily stop-loss" in out["stop_loss"]
     assert "Skip promos today" in out["note"]
+
+
+def test_cli_boost_list_drops_thin_and_interpolated_fair_prices(capsys, tmp_path):
+    """A list gets the scan's own rule: a thin quote, or a line between two strikes, is no fair price,
+    for a single bet or for one leg of a parlay."""
+    thin = dict(COIN, label="Thin ML", p_win=0.60, liquid=False)
+    between = dict(COIN, label="Between", p_win=0.60, exact_strike=False)
+    parlay = {"label": "2-leg", "legs": [dict(COIN, game="A @ B", exact_strike=False), dict(COIN, game="C @ D")]}
+    f = tmp_path / "cands.json"
+    f.write_text(json.dumps([thin, between, parlay, COIN]))
+    code, out = _boost_cli(capsys, tmp_path, "--json", str(f), "--boost", "50%", "--bankroll", "175.98")
+    assert code == 0 and out["best"]["label"] == "Indiana ML"
+    assert [r["label"] for r in out["ranked"]] == ["Indiana ML"] and out["below_bar"] == []
+    assert out["filtered_out"] == {"thin Kalshi quote (not a fair price)": 1,
+                                   "line between two Kalshi strikes (interpolated)": 2}
+    f.write_text(json.dumps([dict(COIN, label="Wrong game?", p_win=0.60, suspect=True), COIN]))
+    code, out = _boost_cli(capsys, tmp_path, "--json", str(f), "--boost", "50%", "--bankroll", "175.98")
+    assert out["best"]["label"] == "Indiana ML" and len(out["ranked"]) == 1
+    assert list(out["filtered_out"]) == ["exchange price over 5 points from the book's own (check the game, "
+                                         "the line and the news)"]
 
 
 def test_cli_one_bet_takes_its_game_and_sport_for_the_caps(capsys, tmp_path):

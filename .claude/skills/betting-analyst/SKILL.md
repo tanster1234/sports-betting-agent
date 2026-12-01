@@ -86,7 +86,11 @@ with `--exposed` (see Step 5).
      usually binds first. When nothing clears the bar, say "let it expire".
    - A parlay or same-game-parlay token is priced on the joint probability (`parlay --corr`,
      `slips check`) and, for same-game legs, the book's own SGP price from the app (it is well
-     under the product of the legs' prices); same-game legs without both are refused.
+     under the product of the legs' prices); same-game legs without both are refused. Every leg of
+     a parlay candidate names its `game`, so legs in one game are caught however it is written.
+   - A candidate list is screened like a scan: a bet, or any leg of a parlay, flagged `liquid:
+     false`, `exact_strike: false` or `suspect` is dropped (see `filtered_out`). Never quote the
+     EV of a same-game parlay at the product of its legs' prices; give the worst app price to take.
 2. **On NFL days, the anytime-TD fair board.**
    ```bash
    python3 -m betlab kalshi td --date 20261018 --boost 25% 50%
@@ -238,7 +242,9 @@ python3 -m betlab quietday --json candidates.json    # [{label,p_win,price,marke
   check the app.
 - Stake is fixed and small (`stake_pct`, 1% of bankroll by default), at most one a day, and there
   is no pick if even the cheapest bet costs more than `max_cost_pct` (3%). Never on a day the
-  stop-loss is hit, and never framed as a way to win anything back.
+  stop-loss is hit (the command returns `stop_loss`), and never framed as a way to win anything back.
+- A candidate with a thin, interpolated or `suspect` fair price is left out (`rejected`). With
+  `p_low` on a candidate (scan rows carry it), "value" needs the bar cleared at that cautious end.
 - Write it in plain words, headed **Quiet-day pick — entertainment, not value**: the bet, book and
   price, the stake, what it costs on average ("about 1¢ per $1"), and the skip-if-worse price.
   Log it with `--tier entertainment` so the record that judges skill leaves it out.

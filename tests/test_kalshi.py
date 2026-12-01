@@ -497,15 +497,34 @@ def test_value_needs_ev_low_over_bar(sb, mk, price, value):
         assert tcu["ev_mid"] >= 0.025 > tcu["ev_low"]
 
 
+def test_a_price_far_from_the_books_own_is_suspect_not_value(sb, mk):
+    """The exchange and DraftKings' own no-vig price were within 5 points on all 3,972 liquid, exact rows
+    scanned Nov 2 - Dec 1, 2026 (99% within 2.9).  A wider gap means the wrong game, team or line, or
+    news one side has not priced: flagged, never a value bet."""
+    base = _scan(sb, mk)["rows"]
+    assert all(r["suspect"] is False and abs(r["gap"]) < 0.02 for r in base)
+    tcu0 = next(r for r in base if r["label"] == "TCU ML")
+    assert tcu0["book_p"] == pytest.approx(0.3553, abs=1e-4) and tcu0["gap"] == pytest.approx(-0.0038, abs=1e-4)
+    sb = copy.deepcopy(sb)
+    _set_ml(sb, "TCU @ BAY", away_odds="+300", home_odds="-400")       # the book now says 23.8%; the exchange 35%
+    out = _scan(sb, mk)
+    tcu = _rows(out, "TCU @ Baylor")["TCU ML"]
+    assert tcu["liquid"] and tcu["exact"] and tcu["ev_low"] > tcu["min_ev"]
+    assert tcu["book_p"] == pytest.approx(0.2381, abs=1e-4) and tcu["gap"] == pytest.approx(0.1134, abs=1e-4)
+    assert tcu["suspect"] is True and tcu["value"] is False and out["value"] == []
+    assert K.candidates([tcu])[0]["suspect"] is True
+
+
 def test_illiquid_never_value(sb, mk):
     sb, mk = copy.deepcopy(sb), copy.deepcopy(mk)
-    _set_ml(sb, "TCU @ BAY", away_odds="+250")
+    _set_ml(sb, "TCU @ BAY", away_odds="+215")       # +250 would sit over 5 points from the book: suspect
     for m in mk["KXNCAAFGAME"]:
         if m["ticker"] == "KXNCAAFGAME-26OCT16TCUBAY-TCU":
             m["volume_fp"] = "120.00"
     out = _scan(sb, mk)
     tcu = _rows(out, "TCU @ Baylor")["TCU ML"]
-    assert tcu["ev_low"] > 0.1 and tcu["volume"] == 120 and not tcu["liquid"] and not tcu["value"]
+    assert tcu["ev_low"] > 0.05 and tcu["volume"] == 120 and not tcu["liquid"] and not tcu["value"]
+    assert not tcu["suspect"]
     assert out["value"] == []
     out = _scan(sb, mk, min_volume=100)
     assert _rows(out, "TCU @ Baylor")["TCU ML"]["value"] and len(out["value"]) == 1
@@ -518,6 +537,14 @@ def test_rows_work_as_quietday_candidates(sb, mk):
     prof["quiet_day_pick"]["enabled"] = True
     res = quietday.pick(cands, prof, bankroll=176.0)
     assert res["status"] == "pick" and res["pick"]["label"] == "Notre Dame ML"
+
+
+def test_candidates_carry_the_cautious_end_of_the_price(sb, mk):
+    """quietday judges 'value' at the bid end, so a candidate priced at the mid keeps its p_low."""
+    rows = _scan(sb, mk)["rows"]
+    c = K.candidates(rows, sport="NCAAF")[0]
+    assert c["p_low"] == rows[0]["p_low"] and c["p_low"] <= c["p_win"] == rows[0]["p_mid"]
+    assert K.candidates(rows, sport="NCAAF", conservative=True)[0]["p_win"] == rows[0]["p_low"]
 
 
 # ---------------------------------------------------------------------------

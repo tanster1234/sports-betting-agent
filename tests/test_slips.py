@@ -191,3 +191,63 @@ def test_postmortem_shared_loss_and_near_miss():
     assert "TDs went elsewhere" in recs[0]["tags"] and "Devaughn Vele" in recs[0]["why"]
     olave = next(r for r in res["records"] if r["pick"].startswith("Chris Olave"))
     assert "near miss" in olave["tags"] and olave["facts"]["missed_by"] == 0.5
+
+
+# ---------------------------------------------------------------------------
+# A same-game chance is only given when every leg is fully described
+# ---------------------------------------------------------------------------
+
+def _sgp(*legs, **kw):
+    return [{"id": "t", "stake": 1, **kw, "legs": list(legs)}]
+
+
+def _td(name, p, **spec):
+    return {"pick": f"{name} TD", "fairProb": p, "spec": {"event": "1", "league": "nfl", "market": "player",
+                                                          "stat": "anytimeTD", "player": name, **spec}}
+
+
+LIONS = {"pick": "Lions ML", "fairProb": 0.60, "spec": {"event": "1", "league": "nfl", "market": "ml", "side": "home"}}
+OVER = {"pick": "Over 47.5", "fairProb": 0.50, "spec": {"event": "1", "league": "nfl", "market": "total",
+                                                        "side": "over", "line": 47.5}}
+
+
+def test_no_same_game_chance_for_a_td_leg_without_a_position():
+    """It used to be priced with a running back's links, which overstates a tight end's parlay by 15%."""
+    [t] = slips.check(_sgp(LIONS, _td("Sam LaPorta", 0.30, team_side="home"), OVER, odds=600), sims=4000)["tickets"]
+    assert t["p_cash"] is None and t["ev_per_dollar"] is None
+    assert t["p_cash_if_independent"] == pytest.approx(0.09, abs=1e-3)       # 0.6 * 0.3 * 0.5, for reference only
+    assert len(t["incomplete"]) == 1 and "position" in t["incomplete"][0] and "LaPorta" in t["incomplete"][0]
+    [t] = slips.check(_sgp(LIONS, _td("Sam LaPorta", 0.30, team_side="home", position="TE"), OVER, odds=600),
+                      sims=20000)["tickets"]
+    assert t["p_cash"] == pytest.approx(0.118, abs=0.01) and t["incomplete"] == []
+
+
+def test_no_same_game_chance_when_a_team_side_is_unknown():
+    """Without sides, two teammates' touchdowns are not seen as sharing one team's scores."""
+    legs = [_td("RB One", 0.55, position="RB"), _td("RB Two", 0.40, position="RB"), OVER]
+    [t] = slips.check(_sgp(*legs, odds=500), sims=4000)["tickets"]
+    assert t["p_cash"] is None and len(t["incomplete"]) == 2 and all("side" in why for why in t["incomplete"])
+
+
+def test_no_same_game_chance_for_a_football_stat_the_model_does_not_know():
+    odd = _td("RB One", 0.55, position="RB", team_side="home")
+    odd["spec"]["stat"] = "anytime_td"
+    under = dict(OVER, pick="Under 47.5", spec=dict(OVER["spec"], side="under"))
+    [t] = slips.check(_sgp(odd, under, odds=250), sims=4000)["tickets"]
+    assert t["p_cash"] is None and "anytime_td" in t["incomplete"][0]
+
+
+def test_legs_in_different_games_need_no_position():
+    a = _td("Sam LaPorta", 0.30)
+    b = {"pick": "Other ML", "fairProb": 0.60, "spec": {"event": "2", "league": "nfl", "market": "ml", "side": "home"}}
+    [t] = slips.check(_sgp(a, b, odds=450), sims=20000)["tickets"]
+    assert t["incomplete"] == [] and t["p_cash"] == pytest.approx(0.18, abs=0.012)
+
+
+def test_no_ev_for_a_same_game_parlay_without_the_apps_price():
+    """The product of the legs' prices is not a price any book offers for one game."""
+    full = _sgp(LIONS, _td("Sam LaPorta", 0.30, team_side="home", position="TE"), OVER)
+    [t] = slips.check(full, sims=4000)["tickets"]
+    assert t["p_cash"] is not None and t["ev_per_dollar"] is None
+    [t] = slips.check([dict(full[0], odds=600)], sims=4000)["tickets"]
+    assert t["ev_per_dollar"] is not None

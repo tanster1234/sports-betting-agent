@@ -9,8 +9,12 @@ Rules:
     ``p_push``); parlays, same-game parlays and teasers are refused, since every leg adds the
     book's margin again;
   * the pick is the candidate with the highest EV, i.e. the lowest expected cost;
+  * a candidate flagged ``liquid: false`` or ``exact_strike: false`` (a thin sharp quote, a line
+    between two strikes) has no fair price and is left out, and so is one flagged ``suspect`` (the
+    sharp price and the book's own more than 5 points apart);
   * if that bet already clears the value bar for its market it is a real bet: size it with
-    ``betlab stake`` instead;
+    ``betlab stake`` instead.  With ``p_low`` (the cautious end of the sharp price) on the
+    candidate, it must clear the bar there too;
   * if even the cheapest bet costs more than ``max_cost_pct`` of the stake there is no pick;
   * at most ``max_per_day`` picks a day; log each with tier ``entertainment`` so the record
     that judges skill (ROI, CLV, calibration) leaves it out.
@@ -47,10 +51,11 @@ def _row(c: dict) -> dict:
     d = float(c["decimal"]) if "decimal" in c else parse_price(c["price"])
     p, pp = float(c["p_win"]), float(c.get("p_push", 0.0))
     e = ev(p, d, pp)
+    low = c.get("p_low")                    # the cautious (bid) end of the sharp price, when it is known
     return {**{k: v for k, v in c.items() if k not in ("decimal",)},
             "market": str(c.get("market", "spread")).lower(), "decimal": round(d, 4),
             "price_american": format_american(decimal_to_american(d)), "fair_american": _fair_american(p, pp),
-            "ev_pct": round(100 * e, 2), "_ev": e}
+            "ev_pct": round(100 * e, 2), "_ev": e, "_ev_low": e if low is None else min(e, ev(float(low), d, pp))}
 
 
 def stake_for(profile: dict, bankroll: Optional[float] = None) -> float:
@@ -90,6 +95,14 @@ def pick(candidates: Sequence[dict], profile: dict, bankroll: Optional[float] = 
         if str(c.get("market", "")).lower() in NOT_SINGLES:
             rejected.append({"label": c.get("label"), "reason": "parlays add the book's margin on every leg"})
             continue
+        if c.get("liquid") is False or c.get("exact_strike") is False:      # the scan's own value rule
+            why = "a thin sharp quote" if c.get("liquid") is False else "a line between two sharp strikes"
+            rejected.append({"label": c.get("label"), "reason": f"{why} is not a fair price to bet on"})
+            continue
+        if c.get("suspect") is True:
+            rejected.append({"label": c.get("label"), "reason": "the sharp price and the book's own disagree by "
+                             "more than 5 points: check the game, the line and the news"})
+            continue
         rows.append(_row(c))
     rows.sort(key=lambda r: -r["_ev"])
     out: dict = {"enabled": bool(cfg["enabled"]), "label": LABEL, "rejected": rejected}
@@ -101,8 +114,9 @@ def pick(candidates: Sequence[dict], profile: dict, bankroll: Optional[float] = 
         return {**out, "status": "done_today",
                 "message": f"Already {already_today} quiet-day pick(s) today; the limit is {cfg['max_per_day']}."}
     best = rows[0]
-    clean = [{k: v for k, v in r.items() if k != "_ev"} for r in rows]
-    if best["_ev"] >= min_ev_for(profile, best["market"]):
+    clean = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
+    bar = min_ev_for(profile, best["market"])
+    if best["_ev_low"] >= bar:              # a value bet clears the bar at the cautious end too
         return {**out, "status": "value", "best": clean[0],
                 "message": "This clears the value bar for its market, so it is a real bet: size it with "
                            "`betlab stake`, not as a quiet-day pick."}
@@ -115,7 +129,10 @@ def pick(candidates: Sequence[dict], profile: dict, bankroll: Optional[float] = 
     worst = decimal_to_american(min_price_for_ev(p, -cfg["max_cost_pct"], pp))
     chosen = {**clean[0], "stake": stake, "expected_cost": round(max(0.0, -best["_ev"]) * stake, 2),
               "skip_if_worse_than": format_american(worst)}
-    if best["_ev"] >= 0:
+    if best["_ev"] >= bar:
+        cost = (f"about break-even by the sharp price ({best['ev_pct']:+.1f}% at its middle, "
+                f"{100 * best['_ev_low']:+.1f}% at its cautious end: not a value bet)")
+    elif best["_ev"] >= 0:
         cost = f"about break-even by the sharp price ({best['ev_pct']:+.1f}%, below the value bar)"
     else:
         cost = f"costs about {-best['ev_pct']:.1f}% of the stake on average"
