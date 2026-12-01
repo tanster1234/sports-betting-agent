@@ -35,7 +35,9 @@ EDGE_BAR = 0.02                     # the edge at the close a lane must show to 
 IMPUTED_TAG = "p-imputed"           # a backfilled pick whose fair probability was reconstructed, not recorded
 LABELS = {"single-boost": "Boosted single bets", "parlay-boost": "Boosted parlays (different games)",
           "sgp-boost": "Boosted same-game parlays", "value": "Main-line value bets", "fun": "Fun picks",
-          "fun-parlay": "Fun parlays"}
+          "fun-parlay": "Fun parlays",
+          # no-boost ideas on paper (tag ``lane:<name>``): judged by the same gates before any real stake
+          "slow-line": "Slow regular lines (paper test)", "early-line": "Early lines (paper test)"}
 STATUS_LABELS = {"collecting": "Too early to judge", "proven": "Working", "watch": "Under watch",
                  "stopped": "Stopped", "entertainment": "For fun"}
 

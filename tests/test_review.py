@@ -242,6 +242,20 @@ def test_page_card_has_the_running_totals_and_plain_labels(ledger):
     assert "real" not in card
 
 
+def test_a_paper_test_idea_is_its_own_bet_type_with_a_plain_label(ledger):
+    """A no-boost idea on paper: a regular-price bet tagged with its lane, judged by the same gate."""
+    b = ledger.place(sport="NBA", event="Jazz @ Spurs", market="total", selection="Over 227.5", line=227.5, price=-108,
+                     stake=1, market_prob=0.535, event_date="2026-12-02", tags=["practice", "lane:slow-line"])
+    ledger.close(b["bet_id"], 1.818182, close_other_price=2.222222)
+    ledger.settle(b["bet_id"], "win")
+    bets = ledger.bets()
+    card = R.page_card(R.advice_review(bets, as_of="2026-12-03"), bets)
+    lane = card["lanes"][0]
+    assert (lane["lane"], lane["label"]) == ("slow-line", "Slow regular lines (paper test)")
+    assert lane["status"] == "collecting" and "29 more closing prices" in lane["why"]
+    assert R.LABELS["early-line"] == "Early lines (paper test)"
+
+
 def test_cli_review(tmp_path, capsys):
     L = Ledger(str(tmp_path / "practice.jsonl"))
     _mixed(L)
