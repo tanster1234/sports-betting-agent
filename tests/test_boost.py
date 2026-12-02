@@ -24,7 +24,7 @@ from betlab.odds import OddsError, american_to_decimal, devig_american, ev
 from betlab.profile import DEFAULTS
 
 M110 = american_to_decimal(-110)
-USER = dict(DEFAULTS, bankroll=175.98)          # the $175.98 bankroll from the Oct 17 notes
+USER = dict(DEFAULTS, bankroll=175.98)          # an odd-sized bankroll, so rounding and the caps are exercised
 COIN = {"label": "Indiana ML", "price": -110, "p_win": 0.5, "market": "moneyline", "game": "OSU @ IND"}
 # an explicit profile, so CLI results do not depend on a local config/profile.json
 EXAMPLE = str(Path(__file__).resolve().parent.parent / "config" / "profile.example.json")

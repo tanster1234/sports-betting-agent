@@ -137,7 +137,7 @@ def test_cli_shop_feeds_the_boost_pricer(tmp_path, capsys, scan_rows):
     assert out["book"] == "FanDuel" and len(out["candidates"]) == 12 and out["missing"] == 6
     cands = tmp_path / "cands.json"
     cands.write_text(json.dumps(out))
-    assert main(["boost", "--json", str(cands), "--boost", "30%", "--bankroll", "193.23", "--profile", EXAMPLE,
+    assert main(["boost", "--json", str(cands), "--boost", "30%", "--bankroll", "200", "--profile", EXAMPLE,
                  "--ledger", str(tmp_path / "bets.jsonl")]) == 0
     res = json.loads(capsys.readouterr().out)
     # the Notre Dame total without Pinnacle would be dropped; here Pinnacle backs it, so all 12 are priced
