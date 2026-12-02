@@ -73,8 +73,47 @@ primary metric.
   `predict(home, away, date, season=, neutral=, playoff=)` → `.mu .sd .total_mu .total_sd`
   (e.g. `KalmanRatings(RatingParams(...))` with sport-appropriate HCA/sigma).
 
+## Already tested (don't re-run blind)
+
+Run here on Dec 1, 2026; the data is not bundled, so these are findings to check, not numbers to
+quote as current. The scripts and the designs written before the runs are in
+`scripts/research/2026-12-01-no-boost/`.
+
+- **DraftKings main lines vs the exchange** (daily morning scans, Nov 2 - Dec 1, 2026; 3,977 liquid,
+  exact rows; NBA, NHL, NFL, college football): mean cost 4.66% of stake; 56 rows at least fair;
+  5 cleared the value rule. The exchange leads DraftKings: against DraftKings' OWN closing price
+  (ESPN), value at the close rose with the morning gap in every bucket (6%+ worse: -6.3%; 3-6%
+  worse: -4.3%; 0-3% worse: -2.5%; 0-1% better: +0.3%; 1%+ better: +5.8%, t 3.2, n 20, 15
+  positive; slope 0.40, t 12, n 3,863). Against the exchange's last trade, the 14 checkable rows
+  of the 1%+ group averaged +8.2% (13 positive). Twenty rows is too few to bet on; it is the
+  `lane:slow-line` paper test.
+- **Best price at four NC books** (DK, FD, BetMGM, ESPN BET vs Pinnacle no-vig at the same line; one
+  evening, 280 lines): cost 4.33% at two books, 3.91% at four; none at +2%.
+- **NBA props at four books vs Pinnacle no-vig** (one evening, 688 prices): mean cost 6.5%; two at
+  +4% against Pinnacle, neither against the other books' own no-vig average.
+- **Opening lines** (ESPN's DraftKings open and close, 7,227 regular-season games: NBA and men's
+  college basketball, 2025-26 and 2026-27 to Nov 30). Lines move a lot after opening (totals 2.0-2.7
+  points on average, spreads 1.1-1.75), and after a 2+ point total move the game landed on the
+  move's side of the opener 58-64% of the time: the early edge belongs to whoever knows the side.
+  Betting every opener blindly cost 3-6% at the closing market. Betting the opener on recent form
+  (each team's last-5 residual against the closing line, 5-point threshold, rules fixed before
+  looking) beat the close in neither sport: college 2025-26 ran -5.5% to -7.6%. The Kalman ratings
+  with the project's NBA / NCAAB figures (no fitting; EV bar 2%; model weights 0.15/0.20, 0.35 and
+  raw; discovery Jan-Apr 2026, check Nov 2026) passed in no sport, market or weight. One cell was
+  positive: college totals Jan-Apr 2026, +2.0% at the close (t 2.6, 256 bets) at the profile weight
+  and +0.9% (t 2.5, 1,037 bets) at 0.35; the same rule ran -5.6% and -7.2% in Nov 2026, when
+  carried-over ratings are stale. ESPN holds no lines before late Nov 2025, so a like-for-like
+  re-test is not possible: paper-test it from January before believing it.
+
 ## Forward testing
 
 The only test that can't be overfit is the future. Paper-trade a strategy for a month by logging
 every qualifying bet with `ledger add` (tag `--tags paper`) and recording closes; then `report`.
 Promote it to real money only with positive CLV over 100+ bets.
+
+**The standing record of every line.** A paper test of picks alone has no comparison group. Each
+day, keep every scanned line, not only the picks: `python3 -m betlab kalshi lines --scans <the day's
+scan files> --date YYYY-MM-DD` gives one compact document (the morning price against the exchange,
+with `close`, `moved` and `res` to fill in from the book's own closing line once the games are
+over). Stored one per day, it shows whether value at the close keeps rising with the morning gap,
+which is the evidence the `lane:slow-line` test rests on.

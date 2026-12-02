@@ -177,6 +177,23 @@ def test_profile_defaults_and_guards(tmp_path):
     assert q["bankroll"] == 5000 and q["min_ev"]["prop"] == 0.05 and q["min_ev"]["spread"] == 0.02
 
 
+def test_value_bar_reads_other_spellings_of_a_market():
+    p = dict(DEFAULTS)
+    assert min_ev_for(p, "props") == min_ev_for(p, "player_anytime_td") == min_ev_for(p, "prop") == 0.04
+    assert min_ev_for(p, "ML") == min_ev_for(p, "h2h") == min_ev_for(p, "moneyline") == 0.025
+    assert min_ev_for(p, "same-game parlay") == min_ev_for(p, "SGP") == 0.10
+    assert min_ev_for(p, "parlays") == 0.08 and min_ev_for(p, "futures") == 0.06
+    assert min_ev_for(p, "spreads") == min_ev_for(p, "runline") == 0.02
+    assert min_ev_for(p, "totals") == 0.02 and min_ev_for(p, "team_totals") == 0.03
+    assert min_ev_for(p, "period_total") == min_ev_for(p, "1h_spread") == min_ev_for(p, "totals_1st_5_innings") == 0.03
+
+
+def test_value_bar_refuses_a_market_it_does_not_know():
+    """An unknown name used to get the spread bar, the lowest one: a typo made a prop or a parlay easier to pass."""
+    with pytest.raises(ValueError, match="unknown market 'exotic'"):
+        min_ev_for(dict(DEFAULTS), "exotic")
+
+
 # ---------------- CLI ----------------
 def run_cli(capsys, *args):
     code = main(list(args))

@@ -1,0 +1,54 @@
+PRE-SET DESIGN (written Dec 1, 2026, before any outcome in this data was looked at)
+
+Question: do DraftKings' opening lines in the NBA and men's college basketball lag behind recent team form, so that
+betting the opener in the direction of form beats the closing line?
+
+Data: ESPN game summaries, DraftKings opening and closing spread and total with prices, final scores. Regular season.
+Only games with both an opening and a closing spread and total.
+
+Signals, from games on EARLIER dates of the same season only:
+  form_total(team) = mean over the team's last 5 games (at least 3) of (both teams' points - closing total)
+  form_side(team)  = mean over the team's last 5 games (at least 3) of (team margin + team's closing spread)
+  S_total = (form_total(home) + form_total(away)) / 2
+  S_side  = form_side(home) - form_side(away)
+
+Rules (thresholds fixed here):
+  T+ : S_total >= +5  -> Over the opening total       T- : S_total <= -5 -> Under the opening total
+  S+ : S_side  >= +5  -> home at the opening spread   S- : S_side  <= -5 -> away at the opening spread
+
+Measures:
+  1. slope of the line move (close - open) on the signal
+  2. value of the opening bet at the closing market (betlab clv_total_points / clv_spread_points; sigma from the
+     project's table: NBA 12.0 / 18.0, NCAAB 10.5 / 15.0), mean and t
+  3. actual results at the opening prices: record, ROI, bootstrap 95% interval
+
+Discovery: 2025-26.  Check: 2026-27 to date.
+A rule counts only if its closing-market value is positive with t >= 2 in BOTH seasons.
+
+Descriptive only: how far lines move from open to close; blind drift (always over / under / home / away / favourite / dog).
+
+Comparisons: 2 sports x 2 markets x 2 directions = 8 rules. About 1 in 20 would pass t >= 2 by luck in one season;
+the both-seasons requirement is the guard. No threshold or window is to be changed after seeing results; any
+variation tried afterwards is reported as exploratory and counted.
+
+----------------------------------------------------------------------------------------------------------------
+PRE-SET DESIGN 2: opening lines against a team-ratings model (written Dec 1, 2026, before running)
+
+Model: the project's Kalman ratings (the model behind the 2026 WNBA result) with the sport figures from the project's
+own table and the WNBA preset for everything else. Nothing is fitted on this data.
+  NBA:   hca 2.2, sigma 12.0, sigma_t 18.0, b2b_penalty 1.5
+  NCAAB: hca 3.0, sigma 10.5, sigma_t 15.0, b2b_penalty 0
+  both:  q .05, v0 12, rho .6, v_new 20, cap 2.5, q_t .05, v0_t 15, rho_t .6, vL0 5, qL .05, var_halflife_total 100
+
+Bets: DraftKings' OPENING spread and total; the side with the higher blended EV when it is at least 2% (the profile's
+bar); flat 1% stakes.
+Weight on the model (logit blend with the opener's own no-vig price):
+  A (primary): the profile defaults, spread 0.15 / total 0.20
+  B: 0.35 for both (the weight of the WNBA totals result)
+  C: raw model, no blend
+
+Periods: discovery = 2025-26 from Jan 1, 2026 (Nov-Dec 2025 only warm the ratings);
+         check     = 2026-27 to Nov 30, 2026 (ratings carried over from 2025-26).
+Measure: value of the opening bet at the closing market (mean and t); actual ROI with a bootstrap interval.
+Pass: mean closing value > 0 with t >= 2 in BOTH periods for the same sport, market and weight.
+Comparisons: 2 sports x 2 markets x 3 weights = 12.

@@ -35,8 +35,13 @@ DEFAULTS: dict = {
     "model_weight": {
         "default": {"spread": 0.15, "total": 0.2, "moneyline": 0.15, "prop": 0.5},
         "WNBA": {"spread": 0.15, "total": 0.35, "moneyline": 0.15, "prop": 0.5},
+        # NFL ratings vs closing lines, 2021-25 walk-forward: best blend weight 0 (see betlab/nfl.py)
+        "NFL": {"spread": 0.0, "total": 0.0, "moneyline": 0.0, "prop": 0.5},
     },
     "devig_method": "multiplicative",
+    # Opt-in: on a day with no value bet, name the one single bet closest to the sharp fair price,
+    # labelled entertainment, at a small fixed stake (see betlab/quietday.py).
+    "quiet_day_pick": {"enabled": False, "stake_pct": 0.01, "max_cost_pct": 0.03, "max_per_day": 1},
     "stop_loss_drawdown_pct": 0.20,
     "daily_stop_loss_pct": 0.05,
     "books": ["DraftKings", "FanDuel", "BetMGM", "Caesars", "Fanatics", "theScore Bet"],
@@ -92,6 +97,11 @@ def validate(p: dict) -> None:
         raise ValueError("kelly_multiplier above 0.5 is not allowed: model error makes >half-Kelly a bankroll risk")
     if float(p["max_bet_pct"]) > 0.05:
         raise ValueError("max_bet_pct above 5% of bankroll per bet is not allowed")
+    q = p.get("quiet_day_pick") or {}
+    if float(q.get("stake_pct", 0.01)) > 0.02:
+        raise ValueError("quiet_day_pick.stake_pct above 2% of bankroll is not allowed: it is a bet with no edge")
+    if not 0 <= float(q.get("max_cost_pct", 0.03)) <= 0.05:
+        raise ValueError("quiet_day_pick.max_cost_pct must be in [0, 0.05]")
 
 
 def unit_size(p: dict) -> float:
@@ -102,14 +112,44 @@ def stake_limits(p: dict) -> StakeLimits:
     return StakeLimits.from_profile(p)
 
 
+# Other spellings of the markets in ``min_ev`` (slip legs, The Odds API keys, plain words).
+MARKET_ALIASES = {
+    "ml": "moneyline", "h2h": "moneyline", "moneylines": "moneyline",
+    "spreads": "spread", "runline": "spread", "run_line": "spread", "puckline": "spread", "puck_line": "spread",
+    "handicap": "spread", "alt_spread": "spread", "alternate_spreads": "spread",
+    "totals": "total", "alt_total": "total", "alternate_totals": "total", "over_under": "total",
+    "team_totals": "team_total",
+    "props": "prop", "player": "prop", "td": "prop", "anytime_td": "prop",
+    "parlays": "parlay",
+    "sgps": "sgp", "sgpx": "sgp", "same_game_parlay": "sgp",
+    "futures": "future", "outright": "future",
+}
+_PERIOD = ("period", "1h", "2h", "1q", "2q", "3q", "4q", "f5", "half", "quarter")
+
+
+def market_key(market: str) -> str:
+    """The ``min_ev`` key a market name means: 'ML' -> moneyline, 'props' -> prop, 'same-game parlay' -> sgp,
+    '1h_spread' or 'totals_1st_5_innings' -> period.  A name it cannot read is returned as it came."""
+    m = str(market or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if m in MARKET_ALIASES:
+        return MARKET_ALIASES[m]
+    if m.startswith("player_"):
+        return "prop"
+    if m.startswith(_PERIOD) or "_1st_" in m:
+        return "period"
+    return m
+
+
 def min_ev_for(p: dict, market: str) -> float:
-    m = market.lower()
-    table = p.get("min_ev", {})
+    """The value bar for a market.  A name that is not a known market is an error, never the lowest bar:
+    a typo must not make a prop or a parlay easier to pass."""
+    m = market_key(market)
+    table = p.get("min_ev") or {}
     if m in table:
         return float(table[m])
-    if m.startswith("period"):
-        return float(table.get("period", 0.03))
-    return float(table.get("spread", 0.02))
+    if m in DEFAULTS["min_ev"]:
+        return float(DEFAULTS["min_ev"][m])
+    raise ValueError(f"unknown market {market!r} for the value bar: use one of {', '.join(sorted(DEFAULTS['min_ev']))}")
 
 
 def model_weight_for(p: dict, sport: str, market: str) -> float:

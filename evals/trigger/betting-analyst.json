@@ -40,6 +40,18 @@
   "should_trigger": true
  },
  {
+  "query": "I have a 50% DraftKings profit boost for college football today, what should I use it on?",
+  "should_trigger": true
+ },
+ {
+  "query": "got a no-sweat bet up to $25 on FanDuel for the NFL this weekend - which bet should I put it on?",
+  "should_trigger": true
+ },
+ {
+  "query": "which game should I use my $10 bonus bet on tonight? I bet on DraftKings",
+  "should_trigger": true
+ },
+ {
   "query": "convert +250 to an implied probability",
   "should_trigger": false
  },

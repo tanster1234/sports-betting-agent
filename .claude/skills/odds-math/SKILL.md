@@ -5,7 +5,8 @@ description: >
   removal (multiplicative, additive, power, Shin, odds-ratio), hold/overround, no-vig fair lines,
   EV and probability edge, breakeven and "worst acceptable price", model-market blending,
   spread<->moneyline conversion, alt lines and half-point value, 1H/1Q derivation, parlay/teaser/
-  same-game-parlay pricing, playoff series math, and closing-line value. Use whenever ANY betting
+  same-game-parlay pricing, playoff series math, closing-line value, and sportsbook promos (profit
+  boosts, odds boosts, no-sweat and bonus bets). Use whenever ANY betting
   number is needed — even a "quick" conversion — so it is computed rather than estimated, and when
   explaining these concepts or auditing someone else's numbers (tout EV claims, Kelly formulas,
   "a half point is worth 3%").
@@ -39,6 +40,10 @@ If you cannot run Python, say the figure is approximate.
 | Series price | `python3 -m betlab series --format 2-2-1-1-1 --p-home 0.62 --p-away 0.52` |
 | CLV (same number) | `python3 -m betlab clv --bet -105 --close -125 --close-other 105` |
 | CLV (number moved) | `python3 -m betlab clv --bet -110 --line -3.5 --close -110 --close-other -110 --close-line -5.5` |
+| One profit-boosted bet: boosted price, EV, break-even boost, skip-if-worse price | `python3 -m betlab boost --p 0.5 --price -110 --boost 50% --market moneyline` |
+| Best use of a boost token across candidates (min odds -200, max wager, the token's games) | `python3 -m betlab boost --json cands.json --boost 50% --max-wager 25 --game "Ohio State @ Indiana"` |
+| Fixed odds boost ("+100, was -400") | `python3 -m betlab boost --kind odds --p 0.8 --price +100 --price-before -400 --market prop` |
+| No-sweat bet / bonus bet | `python3 -m betlab boost --json cands.json --kind nosweat --max-wager 25` (or `--kind bonus --max-wager 10`) |
 
 `--sport WNBA|NBA|NCAAB|NFL|NCAAF` selects calibrated σ/overtime handling in `price`.
 Defaults: WNBA σ_margin 12.5, σ_total 18; NBA 12 / 18; NFL 13.5 / 10 (see `betlab/markets.py`).
@@ -63,6 +68,29 @@ Defaults: WNBA σ_margin 12.5, σ_total 18; NBA 12 / 18; NFL 13.5 / 10 (see `bet
   line movement at -110/-110 has CLV ≈ −4.5% (the vig). Positive CLV means you beat the close by
   more than the vig.
 
+## Promos: profit boosts, no-sweat and bonus bets
+
+Every promo is priced from a sharp fair probability p, never from the book's own price.
+- **Profit boost** b (0.5 = 50%) multiplies only the winnings: boosted decimal
+  D = 1 + (d − 1)(1 + b), so -110 with 50% becomes +136. EV = EV₀ + b·p·(d − 1), where EV₀ is the
+  unboosted EV; a bet priced exactly fair gains b·(1 − p) (50% on a fair +100: +25%).
+- **Break-even boost** = −EV₀ / (p·(d − 1)): -110 at a fair 50% needs 10%; at 48%, 19.2%.
+- **Worst original price worth boosting**: the boosted price must reach D_min = (1 + bar − p_push)/p,
+  so the original must be at least d = 1 + (D_min − 1)/(1 + b) — the "skip if worse than" number,
+  rounded toward the better price so the number itself clears the bar (-142.9 shows as -142).
+- **Odds boost** ("+100, was -125") amounts to a profit boost of (D − 1)/(d − 1) − 1 = 25%; price it
+  as a bet at the boosted price.
+- **Parlays**: the boost multiplies the whole parlay profit, D = 1 + (Π dᵢ − 1)(1 + b); same-game
+  legs need a joint probability (`parlay --corr`) and the book's own SGP price, which is well under
+  Π dᵢ. DraftKings/FanDuel profit tokens need odds of -200 or longer (`boost` applies that floor
+  to `--kind profit` only), and cashing out forfeits the boost.
+- **Boost sizes**: write `50%` or `0.5`; a bare number above 5 is a percent, and a bare 2 is
+  refused (2% or 200%?).
+- **Bonus bet** (the stake is not returned): worth p·(d − 1) in cash per $1, used unhedged —
+  0.65 at +200/-225, 0.73 at +300/-350. Long shots score best but rarely win.
+- **No-sweat bet** (a losing stake comes back as a bonus bet worth c ≈ 0.65 per $1):
+  EV = EV₀ + P(lose)·c, about +28% at -110 on a 50/50 bet. Not risk-free: the refund is not cash.
+
 ## Known-wrong formulas to correct when you see them
 
 | Claim | Correction |
@@ -73,6 +101,9 @@ Defaults: WNBA σ_margin 12.5, σ_total 18; NBA 12 / 18; NFL 13.5 / 10 (see `bet
 | "Brier < 0.22 means a good model" | For near-coin-flip bets every forecaster scores ≈ 0.25. Compare to the market's Brier (Brier skill score) instead — `report` does this. |
 | "A 4-leg parlay of +EV legs is +EV" | Only if each leg's edge survives the compounded hold: four -110 legs carry ~17% hold. |
 | Expected margin = spread "in the favourite's direction" | ESPN's `spread` field is from the **home** team's perspective; DK "LV -11.5" at POR shows `spread: 11.5`. |
+| "A 50% boost on -110 pays 1.91 × 1.5 = 2.86 (+186)" | Only the profit is boosted: 1 + 0.91 × 1.5 = 2.36 (+136). |
+| "A boost makes any bet +EV" | Only a bet near fair. A same-game parlay's margin isn't visible; if it is 20% or more under fair, a 30% token is about break-even or worse. Check `breakeven_boost_pct`. |
+| "Hedging a bonus bet locks in ~70%" | The hedge locks in less than the unhedged value p·(d − 1): 61.5% at +200/-225, against 65% unhedged. |
 
 ## Sanity checks before quoting a number
 
