@@ -9,25 +9,32 @@ one question that decides whether speed can beat the book: *how long does a wron
   corrected start time does not make a new game of it.
 * A line **qualifies** when its sharp price is clean (liquid, on an exact strike) and the book's price
   is at least ``MIN_EDGE`` (1%) better than the sharp mid.
-* An **episode** is a run of consecutive snapshots in which a line qualifies.  It ends when the book
-  moves its price, the sharp price moves, the book changes its number or takes the line down, the
-  sharp quote goes thin, or the game starts.  A snapshot whose scan of that league failed says
-  nothing and ends nothing.  ``seen_min`` (first to last sighting) is the least the line lasted,
-  ``upper_min`` (first sighting to the snapshot that found it gone) the most.
-* An episode is **counted** when it begins within 5 points of the book's own no-vig price
-  (``kalshi.MAX_BOOK_GAP``); once begun it runs on however large the edge grows, because the line
-  that falls furthest behind is the slowest one, not a finished one.  An episode that *begins* further
-  off is likelier a wrong match or a stale feed: it is ``far``, listed with its final price and kept
-  out of every count.
+* An **episode** is a run of snapshots in which a line qualifies.  It ends when the book moves its
+  price, the sharp price moves, the book changes its number or takes the line down, or the game
+  starts.  A snapshot whose scan of that league failed, or in which the line's sharp quote is thin,
+  says nothing: it ends nothing and adds nothing.  ``seen_min`` (first to last sighting) is the least
+  the line lasted, ``upper_min`` (first sighting to the snapshot that found it gone) the most.
+* An episode is **counted** from the first snapshot in which the line qualifies within 5 points of the
+  book's own no-vig price (``kalshi.MAX_BOOK_GAP``); once begun it runs on however large the edge
+  grows, because the line that falls furthest behind is the slowest one, not a finished one.  While a
+  line qualifies only further off than that, a wrong match or a stale feed is likelier than a slow
+  book: that run is ``far``.  A line that never comes within range is listed with its final price and
+  kept out of every count.
 * **Still there after N minutes** is judged on the lines first seen at least N minutes before their
   game: still there if seen at the N-minute check (a sighting up to ``EARLY_MIN`` early counts), gone
   if a snapshot found them gone first, left out if neither has happened yet.
 * The **final price** of a line is the exchange's last trade before the start in the exact market of
   that line, built as its mid was: a moneyline normalised over the two teams' markets, the push of a
   whole-number line read from the two strikes around it.  If the game left the pregame board before
-  its listed start (it may have begun early), the cut-off is its last sighting instead.  A trade made
-  before the line was first seen, or more than ``FRESH_H`` hours before the cut-off, is no final price.
-  Only the first counted episode of a line is valued: a bettor takes a line once.
+  its listed start (it may have begun early), the trade must also be from before its last sighting,
+  and if that was more than ``EARLY_EXIT_MIN`` minutes before the listed start (lines pulled for good,
+  a postponement) there is no final price.  Nor is there one when the trade was made before the line
+  was first seen or more than ``FRESH_H`` hours before the start, or when the trades one price is
+  built from are more than ``PAIR_MIN`` minutes apart.  Only the first counted episode of a line is
+  valued: a bettor takes a line once.
+* A final price that cannot be fetched is asked for again on later runs, behind the lines that have
+  not failed, and recorded as missing ``GIVE_UP_H`` hours after the start.  The report counts the
+  lines whose game has started and that still have no answer: that is how a stall shows.
 * Two lines of one game share its news, so every game counts once (the mean of its lines) in both
   averages and in the t-statistic.
 
@@ -62,6 +69,8 @@ EARLY_MIN = 5                       # a sighting up to this many minutes before 
 LEAGUES = ("nfl", "ncaaf", "nba", "nhl")
 MAX_CLOSES = 60                     # final prices fetched in one run (two-second pacing per call)
 FRESH_H = 3.0                       # a final price is a trade made in the last 3 hours before the start
+PAIR_MIN = 30                       # trades that one price is built from are at most this many minutes apart
+EARLY_EXIT_MIN = 60                 # a game gone from the board longer than this before its listed start: no final price
 MAX_FAILS = 2                       # failed fetches that end one run: the exchange is not answering
 GIVE_UP_H = 24.0                    # still failing this long after the start: recorded as missing
 ROW_KEYS = ("game", "start", "market", "side", "label", "line", "price", "p_mid", "p_low", "push", "ev_mid", "book_p")
@@ -69,12 +78,14 @@ CAVEAT = ("Prices are DraftKings' as ESPN shows them, which can trail the app by
           "one snapshot only may never have been there to bet.")
 RULE = (f"A line counts from the first snapshot in which its sharp price is liquid, on an exact strike and within "
         f"{100 * K.MAX_BOOK_GAP:g} points of the book's own no-vig price, with the book's price at least "
-        f"{MIN_EDGE:.0%} better than it; it stays counted while that edge holds, however large it grows. Each game "
-        f"counts once. The final price is the exchange's last trade before the start (before the game's last "
-        f"sighting, if it left the board early), built the way the sharp price was; a trade made before the line "
-        f"was first seen, or more than {FRESH_H:g} hours before the start, is no final price. Verdict after "
-        f"{MIN_CLOSES} games with a final price: proven at {EDGE_BAR:+.0%} or better with t >= 2, stopped at "
-        f"t <= -1, otherwise watch or keep collecting.")
+        f"{MIN_EDGE:.0%} better than it; it stays counted while that edge holds, however large it grows, and a "
+        f"snapshot with a thin sharp quote or a failed scan is no news either way. Each game counts once. The "
+        f"final price is the exchange's last trade before the start (and before the game's last sighting, if it "
+        f"left the board early), built the way the sharp price was. There is none when that trade was made before "
+        f"the line was first seen or more than {FRESH_H:g} hours before the start, when the two markets a price "
+        f"is built from last traded more than {PAIR_MIN} minutes apart, or when the game left the board more than "
+        f"{EARLY_EXIT_MIN} minutes before its listed start. Verdict after {MIN_CLOSES} games with a final price: "
+        f"proven at {EDGE_BAR:+.0%} or better with t >= 2, stopped at t <= -1, otherwise watch or keep collecting.")
 
 
 # ---------------------------------------------------------------------------
@@ -182,9 +193,9 @@ def clean(r: dict) -> bool:
 
 
 def far(r: dict) -> bool:
-    """The sharp price is over ``kalshi.MAX_BOOK_GAP`` (5 points) from the book's own no-vig price.  At a
-    first sighting that is likelier a wrong match or a stale feed than a slow book; on a line already
-    being watched it is the edge having grown."""
+    """The sharp price is over ``kalshi.MAX_BOOK_GAP`` (5 points) from the book's own no-vig price.  On a
+    line not yet counted that is likelier a wrong match or a stale feed than a slow book; on a line already
+    counted it is the edge having grown."""
     return bool(r.get("suspect"))
 
 
@@ -194,11 +205,10 @@ def qualifies(r: dict, min_edge: float = MIN_EDGE) -> bool:
 
 
 def _why(last: dict, r: Optional[dict], siblings: set) -> str:
-    """Why a line stopped qualifying: ``r`` is its row in the snapshot that found it gone (None: no row)."""
+    """Why a line stopped qualifying: ``r`` is its row, with a clean sharp price, in the snapshot that found
+    it gone (None: no row)."""
     if r is None:
         return "line moved" if (game_key(last), last["market"], last["side"]) in siblings else "taken down"
-    if not clean(r) or r.get("ev_mid") is None:
-        return "no clean sharp price"
     book = american_to_decimal(r["price"]) < american_to_decimal(last["price"]) - 1e-9
     sharp = r["p_mid"] < last["p_mid"] - 1e-9
     if book and sharp:
@@ -209,12 +219,14 @@ def _why(last: dict, r: Optional[dict], siblings: set) -> str:
 def episodes(snaps: Iterable[dict], min_edge: float = MIN_EDGE) -> List[dict]:
     """Every run of consecutive snapshots in which a line qualified, in order of first sighting.
 
-    An episode that begins on a row far from the book's own price is flagged ``far`` for good and numbered
-    apart (``nth`` counts a line's far and other episodes separately); one that begins within range keeps
-    running however large its edge grows.  A game's ``start`` is the one its latest snapshot gives (starts
-    get corrected).  ``cutoff`` is the last moment its price is known to be a pregame price: the start, or
-    the game's last sighting when a later snapshot found it gone from the pregame board before that start
-    (it may have begun early)."""
+    An episode that begins on a row far from the book's own price is ``far``; if the line then comes within
+    range, the far episode ends there and a counted one begins.  One that begins within range keeps running
+    however large its edge grows.  ``nth`` numbers a line's far and counted episodes separately.  A snapshot
+    in which the line's sharp quote is thin, like one whose scan of the league failed, is no news: it ends
+    nothing and adds nothing.  A game's ``start`` is the one its latest snapshot gives (starts get
+    corrected).  ``cutoff`` is the last moment its price is known to be a pregame price: the start, or the
+    game's last sighting when a later snapshot found it gone from the pregame board before that start (it
+    may have begun early)."""
     out: List[dict] = []
     running: Dict[str, dict] = {}
     last_row: Dict[str, dict] = {}
@@ -236,18 +248,20 @@ def episodes(snaps: Iterable[dict], min_edge: float = MIN_EDGE) -> List[dict]:
                 g["gone"] = s["ts"]
         for key, e in list(running.items()):
             start = _t(games[e["gkey"]]["start"])
+            r = rows.get(key)
             if start is not None and ts >= start:
                 finish(e, max(start, _t(e["last"])), "game started")
-            elif e["lg"] not in scanned:
-                continue                                    # that league's scan failed: no news either way
-            elif key in rows and qualifies(rows[key], min_edge):
-                r = rows[key]
+            elif e["lg"] not in scanned or (r is not None and (not clean(r) or r.get("ev_mid") is None)):
+                continue                                    # a failed scan or a thin sharp quote: no news either way
+            elif r is not None and qualifies(r, min_edge) and e["far"] and not far(r):
+                finish(e, ts, "came into range")            # a counted episode begins below, at this snapshot
+            elif r is not None and qualifies(r, min_edge):
                 last_row[key] = r
                 e["last"], e["n_seen"] = s["ts"], e["n_seen"] + 1
                 e["later"].append({"min": round(_minutes(_t(e["first"]), ts)), "price": r["price"], "ev": r["ev_mid"]})
                 continue
             else:
-                finish(e, ts, _why(last_row[key], rows.get(key), siblings))
+                finish(e, ts, _why(last_row[key], r, siblings))
             del running[key]
         for key, r in rows.items():
             start = _t(r["start"])
@@ -300,13 +314,21 @@ def fetch_close(e: dict, fetch: Optional[Callable] = None, sleep: Optional[Calla
 
     The price is built the way the line's mid was: a moneyline is normalised over the two teams' markets,
     a whole-number line takes its push from the two strikes around it.  Every trade used has to be news,
-    made since the line was first seen and in the last ``FRESH_H`` hours before the cut-off."""
+    made since the line was first seen and in the last ``FRESH_H`` hours before the start (the start, not
+    the cut-off).  The trades one price is built from have to be within ``PAIR_MIN`` minutes of each other,
+    or they describe different moments.  And a game that left the board more than ``EARLY_EXIT_MIN`` minutes
+    before its listed start (lines pulled for good, a postponement) has no final price at all: the last
+    trade while it was listed is the price of that moment, not a closing price."""
     if not e.get("tk"):
         return {"p": None, "reason": "no exact market for this line"}
     ticker, _, side = str(e["tk"]).partition(":")
     other = e.get("tko")
     cutoff, first = _t(e["cutoff"]), _t(e["first"])
+    start = _t(e.get("start")) or cutoff
+    if _minutes(cutoff, start) > EARLY_EXIT_MIN:
+        return {"p": None, "reason": "the game left the board more than an hour before its listed start"}
     yes: Dict[str, float] = {}
+    made: List[datetime] = []
     at = None
     for t in dict.fromkeys([ticker, *(e.get("tkp") or []), *([other] if other else [])]):
         tr = api.last_trade(t, cutoff.timestamp(), fetch=fetch, sleep=sleep)
@@ -318,11 +340,14 @@ def fetch_close(e: dict, fetch: Optional[Callable] = None, sleep: Optional[Calla
             return {"p": None, "reason": "no usable trade time"}
         if when < first:
             return {"p": None, "reason": "no trade since the line was first seen"}
-        if when < cutoff - timedelta(hours=FRESH_H):
+        if when < start - timedelta(hours=FRESH_H):
             return {"p": None, "reason": f"no trade in the last {FRESH_H:g} hours before the start"}
         yes[t] = p
+        made.append(when)
         if t == ticker:
             at = tr.get("created_time")
+    if _minutes(min(made), max(made)) > PAIR_MIN:
+        return {"p": None, "reason": f"its markets last traded more than {PAIR_MIN} minutes apart"}
     lo, hi = (yes[t] for t in e["tkp"]) if e.get("tkp") else (None, None)
     win = 1.0 - yes[ticker] if side.lower() == "no" else yes[ticker]
     if other:
@@ -342,26 +367,47 @@ def load_closes(data_dir) -> Dict[str, dict]:
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
 
 
+def settled(c: Optional[dict]) -> bool:
+    """A stored answer that is final: a price, or a plain "there is none".  A fetch that failed is stored
+    too, with ``retry`` (how often it has failed so far), and is not: it will be asked for again."""
+    return bool(c) and not c.get("retry")
+
+
 def update_closes(data_dir, now_iso: Optional[str] = None, fetch: Optional[Callable] = None,
                   sleep: Optional[Callable[[float], None]] = None, limit: int = MAX_CLOSES) -> dict:
     """Fetch the final price of every first sighting whose game has started and store it in
-    ``closes.json`` (once: a stored answer, price or not, is never asked for again).
+    ``closes.json`` (once: a settled answer, price or not, is never asked for again).
 
     Each answer is written as it arrives, so a run that dies keeps what it had.  A fetch that fails is
-    tried again on the next run: the latest games go first, so a line that keeps failing cannot hold up
-    newer ones, ``MAX_FAILS`` failures end the run (the exchange is not answering), and a line still
-    failing ``GIVE_UP_H`` hours after its start is recorded as missing.  ``waiting`` counts the first
-    sightings left without an answer, due or not."""
+    remembered and tried again on later runs, after every line that has not failed (the latest games
+    first) and after those that have failed less often, so no line can keep another from being asked for.
+    ``MAX_FAILS`` failures end the run: the exchange is not answering.  A line that has only ever failed
+    is recorded as missing ``GIVE_UP_H`` hours after its start.  ``waiting`` counts the first sightings
+    left without a settled answer, due or not; ``stored`` the settled answers."""
     closes = load_closes(data_dir)
     now = _t(now_iso) if now_iso else _now()
+    path = Path(data_dir) / "closes.json"
+
+    def save() -> None:
+        path.write_text(json.dumps(closes, indent=1, sort_keys=True), encoding="utf-8")
+
+    def tries(e: dict) -> int:
+        return (closes.get(e["key"]) or {}).get("retry", 0)
+
     todo: Dict[str, dict] = {}
     for e in episodes(read_snapshots(data_dir)):
-        if e["nth"] == 1 and e["key"] not in closes and (e["key"] not in todo or not e["far"]):
+        if e["nth"] == 1 and not settled(closes.get(e["key"])) and (e["key"] not in todo or not e["far"]):
             todo[e["key"]] = e                  # a line listed twice (far, then within range) is asked for once
-    due = sorted((e for e in todo.values() if _t(e["start"]) is not None and _t(e["start"]) <= now),
-                 key=lambda e: _t(e["start"]), reverse=True)[:limit]
+    due = [e for e in todo.values() if _t(e["start"]) is not None and _t(e["start"]) <= now]
+    gone = [e for e in due if tries(e) and _minutes(_t(e["start"]), now) >= 60 * GIVE_UP_H]
+    for e in gone:
+        closes[e["key"]] = {"p": None, "reason": closes[e["key"]].get("reason") or "could not be fetched"}
+    if gone:
+        save()
+    due = sorted((e for e in due if not settled(closes.get(e["key"]))),
+                 key=lambda e: (tries(e), -_t(e["start"]).timestamp()))
     fetched = failed = 0
-    for e in due:
+    for e in due[:limit]:
         if failed >= MAX_FAILS:
             break
         try:
@@ -369,13 +415,11 @@ def update_closes(data_dir, now_iso: Optional[str] = None, fetch: Optional[Calla
             fetched += 1
         except Exception as exc:  # noqa: BLE001 - one line down must not lose the others
             failed += 1
-            if _minutes(_t(e["start"]), now) < 60 * GIVE_UP_H:
-                continue
-            answer = {"p": None, "reason": f"could not be fetched ({type(exc).__name__})"}
+            answer = {"p": None, "reason": f"could not be fetched ({type(exc).__name__})", "retry": tries(e) + 1}
         closes[e["key"]] = answer
-        (Path(data_dir) / "closes.json").write_text(json.dumps(closes, indent=1, sort_keys=True), encoding="utf-8")
-    return {"fetched": fetched, "failed": failed, "waiting": sum(1 for k in todo if k not in closes),
-            "stored": len(closes)}
+        save()
+    return {"fetched": fetched, "failed": failed, "waiting": sum(1 for k in todo if not settled(closes.get(k))),
+            "stored": sum(1 for c in closes.values() if settled(c))}
 
 
 # ---------------------------------------------------------------------------
@@ -411,13 +455,18 @@ def _r(x: Optional[float], n: int) -> Optional[float]:
     return None if x is None else round(x, n)
 
 
-def report(snaps: Iterable[dict], closes: Optional[Dict[str, dict]] = None, min_edge: float = MIN_EDGE) -> dict:
-    """How often a line qualified, how long it lasted, why it ended and what it was worth at the final price."""
+def report(snaps: Iterable[dict], closes: Optional[Dict[str, dict]] = None, min_edge: float = MIN_EDGE,
+           now: Optional[str] = None) -> dict:
+    """How often a line qualified, how long it lasted, why it ended and what it was worth at the final price.
+
+    ``now`` is when the report is written (default: the last snapshot): a line whose game has started by
+    then and that has no settled final price is ``waiting``, which is how a stall shows."""
     snaps = sorted(snaps, key=lambda s: s["ts"])
     closes = closes or {}
     eps = episodes(snaps, min_edge)
     first = [e for e in eps if e["nth"] == 1 and not e["far"]]
-    odd = [e for e in eps if e["nth"] == 1 and e["far"]]          # listed, never counted
+    counted = {e["key"] for e in first}
+    odd = [e for e in eps if e["nth"] == 1 and e["far"] and e["key"] not in counted]      # listed, never counted
     times = [_t(s["ts"]) for s in snaps]
     gaps = [_minutes(a, b) for a, b in zip(times, times[1:])]
     n_clean = len({line_key(r) for s in snaps for r in s.get("rows") or [] if clean(r) and not far(r)})
@@ -438,8 +487,10 @@ def report(snaps: Iterable[dict], closes: Optional[Dict[str, dict]] = None, min_
 
     got = [(e, v) for e in first for v in [value(closes.get(e["key"]), e["price"])] if v is not None]
     missing = Counter(closes[e["key"]].get("reason") or "no price" for e in first
-                      if e["key"] in closes and closes[e["key"]].get("p") is None)
-    waiting = sum(1 for e in first if e["key"] not in closes and _t(e["start"]) is not None and _t(e["start"]) <= times[-1])
+                      if settled(closes.get(e["key"])) and closes[e["key"]].get("p") is None)
+    as_of = _t(now) or (times[-1] if times else None)
+    waiting = sum(1 for e in first if not settled(closes.get(e["key"])) and _t(e["start"]) is not None
+                  and _t(e["start"]) <= as_of)
     game_values = _by_game(got)
     mean, t = _mean_t(game_values)
     late = [(e, value(closes[e["key"]], p)) for e, _ in got for p in [delayed_price(e, DELAY_MIN)] if p is not None]
@@ -476,8 +527,8 @@ def report(snaps: Iterable[dict], closes: Optional[Dict[str, dict]] = None, min_
 
 _ENDED = (("book moved", "the book moved its price"), ("sharp moved", "the sharp price moved"),
           ("both moved", "both moved"), ("line moved", "the book changed its number"),
-          ("taken down", "the line was taken down"), ("no clean sharp price", "the sharp price went thin"),
-          ("game started", "the game started"), ("still there", "still there"))
+          ("taken down", "the line was taken down"), ("game started", "the game started"),
+          ("still there", "still there"))
 _SPAN = {15: "15 minutes", 30: "30 minutes", 60: "1 hour", 120: "2 hours", 240: "4 hours"}
 
 
@@ -501,9 +552,9 @@ def render_markdown(rep: dict) -> str:
                f"{MIN_EDGE:.0%} better than the sharp price at some point"
                + (f" ({100 * n['share']:.1f}%)." if n["share"] is not None else "."))
     if n["far"]:
-        out[-1] += (f" {n['far']} more {'was' if n['far'] == 1 else 'were'} over {100 * K.MAX_BOOK_GAP:g} points from "
-                    "the book's own price when first seen, likelier a wrong match or a stale feed than a slow line: "
-                    "listed below, not counted.")
+        out[-1] += (f" {n['far']} more {'was' if n['far'] == 1 else 'were'} that much better only while over "
+                    f"{100 * K.MAX_BOOK_GAP:g} points from the book's own price, likelier a wrong match or a stale "
+                    "feed than a slow line: listed below, not counted.")
     if last["n"]:
         there = " · ".join(f"{_SPAN[int(k)]}: {100 * s['share']:.0f}% of {s['n']}" for k, s in last["still_there"].items()
                            if s["share"] is not None)

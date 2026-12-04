@@ -58,9 +58,10 @@ jobs:
           set -euo pipefail
           data="$RUNNER_TEMP/data"
           if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            # one failed fetch must not lose the run: the next one tries again, and the report shows the gap
+            # one failed fetch must not lose the run: the next one tries again, and the report counts the lines
+            # still waiting for a final price (`watch close` exits non-zero when any fetch failed)
             python3 -m betlab watch snap --data "$data" --days 3 --until "$WATCH_UNTIL" || echo "::warning::snapshot failed"
-            python3 -m betlab watch close --data "$data" || echo "::warning::final prices not fetched"
+            python3 -m betlab watch close --data "$data" || echo "::warning::some final prices could not be fetched; the next run tries again"
           else
             python3 -m betlab watch snap --data "$data" --days 3 --until "$WATCH_UNTIL"
             python3 -m betlab watch close --data "$data"

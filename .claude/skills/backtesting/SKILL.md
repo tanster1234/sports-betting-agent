@@ -126,9 +126,10 @@ each line that was at least 1% better than the sharp price, and `watch report --
 such lines appear, how long they last, why they end (the book moved, the sharp price moved, the number
 changed) and what they were worth at the final price, at first sight and 10+ minutes later. Each game
 counts once; the verdict (collecting / proven / watch / stopped) uses the review's thresholds. Three things
-to know when reading it: a line already over 5 points from the book's own no-vig price when first seen is
-listed but not counted (a wrong match or a stale feed is likelier than a slow book); a final price needs a
-trade made after the line was first seen and in the last 3 hours before the start, so some lines have none;
-and a "Waiting" line means final prices have stalled, which is a fault to report, not a result. Read
+to know when reading it: a line counts only from the snapshot in which it is within 5 points of the book's
+own no-vig price (further off, a wrong match or a stale feed is likelier than a slow book), and one that
+never is gets listed, not counted; a final price needs a trade made after the line was first seen and in the
+last 3 hours before the start, so some lines have none; and a "Waiting" line means final prices have
+stalled, which is a fault to report, not a result. Read
 `REPORT.md` on the data branch (`git fetch origin line-watch-data && git show FETCH_HEAD:REPORT.md`) before
 saying anything about beating a book on speed.

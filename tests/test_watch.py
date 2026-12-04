@@ -112,7 +112,6 @@ def test_why_an_episode_ended():
 
     assert end(snap("13:15", [row(p_mid=0.50)]))["reason"] == "sharp moved"            # same price, lower fair chance
     assert end(snap("13:15", [row(price="-112", p_mid=0.50)]))["reason"] == "both moved"
-    assert end(snap("13:15", [row(liquid=False)]))["reason"] == "no clean sharp price"
     moved = end(snap("13:15", [row(line=205.5, p_mid=0.5)]))          # the book changed its number
     assert moved["reason"] == "line moved" and moved["seen_min"] == 0 and moved["upper_min"] == 15
     assert end(snap("13:15", [row(price="-115", game="Magic @ Mavericks")]))["reason"] == "taken down"
@@ -133,6 +132,17 @@ def test_a_corrected_start_time_does_not_split_a_line_or_a_game():
     rep = W.report(snaps, {e["key"]: {"p": 0.56, "push": 0.0}})
     assert rep["lines"]["qualified"] == 1 and rep["value"]["n"] == 1 and rep["value"]["games"] == 1
     assert W.line_key(row()) == "nba|Hornets @ Celtics|2026-12-03T00:30Z|total|over|206.5"   # no id: label and start
+
+
+def test_a_game_put_back_keeps_its_lines_running_past_the_start_first_shown():
+    """A delayed game: the start first shown passes, ESPN shows a later one, and the line is still there."""
+    first, later = "2026-12-03T00:30Z", "2026-12-03T01:30Z"
+    e = only([snap("00:00", [row(eid="401", start=first)], day="2026-12-03"),
+              snap("00:15", [row(eid="401", start=later)], day="2026-12-03"),
+              snap("00:45", [row(eid="401", start=later)], day="2026-12-03"),
+              snap("01:00", [row(eid="401", start=later, price="-115")], day="2026-12-03")])
+    assert (e["n_seen"], e["seen_min"], e["upper_min"], e["reason"]) == (3, 45, 60, "book moved")
+    assert e["start"] == later and e["cutoff"] == later and e["hrs"] == 1.5
 
 
 def test_final_price_is_cut_off_where_the_game_left_the_board_before_its_listed_start():
@@ -171,6 +181,45 @@ def test_an_edge_that_grows_does_not_end_the_episode():
     assert not e["far"] and [x["ev"] for x in e["later"]] == [row(**wide)["ev_mid"]] * 2
 
 
+def test_a_thin_sharp_quote_is_no_news():
+    """One snapshot with a wide or stopped quote says nothing about the line: the book has not moved and
+    neither, as far as anyone can tell, has the sharp price.  It ends nothing and it adds nothing."""
+    snaps = [snap("13:00", [row()]), snap("13:15", [row()]), snap("13:30", [row(liquid=False)]),
+             snap("13:45", [row()]), snap("14:00", [row()])]
+    e = only(snaps)
+    assert e["n_seen"] == 4 and e["seen_min"] == 60 and e["reason"] is None
+    assert [x["min"] for x in e["later"]] == [15, 45, 60]            # nothing recorded at the thin snapshot
+    assert W.report(snaps, {})["lasted"]["still_there"]["30"] == {"n": 1, "share": 1.0}
+    # an edge grown past 5 points and one thin quote: still one line, still counted, never listed as set aside
+    wide = dict(p_mid=0.595, suspect=True)
+    grown = [snap("13:00", [row()]), snap("13:15", [row(**wide)]), snap("13:30", [row(liquid=False, **wide)]),
+             snap("13:45", [row(**wide)]), snap("14:00", [row(**wide)])]
+    assert only(grown)["n_seen"] == 4 and W.report(grown, {})["lines"]["far"] == 0
+    # what the next clean quote shows decides it, and the line may have gone any time since its last clean sighting
+    moved = only([snap("13:00", [row()]), snap("13:15", [row(liquid=False)]), snap("13:30", [row(p_mid=0.50)])])
+    assert (moved["reason"], moved["seen_min"], moved["upper_min"]) == ("sharp moved", 0, 30)
+    for flaw in ({"exact": False}, {"ev_mid": None}):
+        assert only([snap("13:00", [row()]), snap("13:15", [row(**flaw)])])["reason"] is None
+
+
+def test_a_line_counts_from_its_first_snapshot_within_range():
+    """First seen 10 points off (a wrong match, a stale feed?), then within 5 points with the edge intact: from
+    that snapshot it is a line like any other, counted once, and not on the list of those set aside."""
+    off, near = dict(p_mid=0.60, suspect=True), dict(p_mid=0.545)
+    snaps = [snap("13:00", [row(**off)]), snap("13:15", [row(**near)]), snap("13:30", [row(**near)]),
+             snap("13:45", [row(**near)])]
+    eps = W.episodes(snaps)
+    assert [(e["far"], e["nth"], e["first"][11:16], e["reason"], e["seen_min"]) for e in eps] == [
+        (True, 1, "13:00", "came into range", 0), (False, 1, "13:15", None, 30)]
+    assert eps[1]["ev"] == row(**near)["ev_mid"] and eps[1]["p_mid"] == 0.545
+    rep = W.report(snaps, {})
+    assert rep["lines"] == {"clean": 1, "qualified": 1, "share": 1.0, "reopened": 0, "far": 0}
+    assert [d["far"] for d in rep["detail"]] == [False]
+    # counted, gone, then back 10 points off: it was counted once and is not listed as set aside as well
+    back = W.report([snap("13:00", [row()]), snap("13:15", [row(price="-115")]), snap("13:30", [row(**off)])], {})
+    assert (back["lines"]["qualified"], back["lines"]["far"]) == (1, 0) and len(back["detail"]) == 1
+
+
 def test_a_line_first_seen_far_from_the_books_own_price_is_listed_but_not_counted():
     """Already over 5 points off when first seen: a wrong match or a stale feed is likelier than a slow book.
     It is watched and shown with its final price, and kept out of every count and of the verdict."""
@@ -186,8 +235,47 @@ def test_a_line_first_seen_far_from_the_books_own_price_is_listed_but_not_counte
     assert [(d["game"], d["far"], d["at_close"]) for d in rep["detail"]] == [
         ("Hornets @ Celtics", False, None), ("Magic @ Mavericks", True, round(0.60 * american_to_decimal("-106") - 1, 4))]
     md = W.render_markdown(rep)
-    assert "1 more was over 5 points from the book's own price when first seen" in md and "not counted" in md
+    assert "1 more was that much better only while over 5 points from the book's own price" in md
+    assert "listed below, not counted" in md
     assert "over 206.5 (Magic @ Mavericks), not counted" in md
+
+
+def test_a_game_gone_from_the_board_for_good_has_no_final_price_from_hours_before_its_start():
+    """Lines pulled for good in the afternoon, or a postponed game: the last trade while the game was still
+    listed is a price from when the line was first seen, and would make every such line look like a winner.
+    Gone more than an hour before the listed start means no final price, and nothing is asked of the exchange."""
+    listed = "2026-12-03T01:00Z"
+    asked = []
+
+    def fetch(url, timeout=None, headers=None):
+        asked.append(url)
+        return {"trades": [{"yes_price_dollars": "0.5300", "created_time": "2026-12-02T13:29:00Z"}]}, {}
+
+    e = only([snap("13:00", [row(eid="401", start=listed)]), snap("13:30", [row(eid="401", start=listed)]),
+              snap("13:45", [])])
+    assert e["cutoff"] == "2026-12-02T13:30:00Z" and e["start"] == listed
+    assert W.fetch_close(e, fetch=fetch, sleep=lambda s: None) == {
+        "p": None, "reason": "the game left the board more than an hour before its listed start"}
+    assert not asked
+    # exactly an hour before is still the benefit of the doubt (a start listed an hour late)
+    hour = only([snap("23:45", [row(eid="401", start=listed)]), snap("00:00", [row(eid="401", start=listed)],
+                                                                    day="2026-12-03"),
+                 snap("00:15", [], day="2026-12-03")])
+    assert hour["cutoff"] == "2026-12-03T00:00:00Z"
+    made = {"trades": [{"yes_price_dollars": "0.5300", "created_time": "2026-12-02T23:59:00Z"}]}
+    assert W.fetch_close(hour, fetch=lambda url, timeout=None, headers=None: (made, {}), sleep=lambda s: None)["p"] == 0.53
+
+
+def test_the_three_hours_are_measured_from_the_start_not_from_the_cut_off():
+    """Left the board 45 minutes early with a last trade three and a half hours before the listed start: under
+    three hours before the cut-off, but not a closing price."""
+    listed = "2026-12-03T01:00Z"
+    e = only([snap("13:00", [row(eid="401", start=listed)]), snap("00:15", [row(eid="401", start=listed)], day="2026-12-03"),
+              snap("00:30", [], day="2026-12-03")])
+    assert e["cutoff"] == "2026-12-03T00:15:00Z"
+    old = {"trades": [{"yes_price_dollars": "0.5300", "created_time": "2026-12-02T21:30:00Z"}]}
+    assert W.fetch_close(e, fetch=lambda url, timeout=None, headers=None: (old, {}), sleep=lambda s: None) == {
+        "p": None, "reason": "no trade in the last 3 hours before the start"}
 
 
 def test_a_failed_scan_does_not_end_an_episode():
@@ -294,9 +382,36 @@ def test_a_stale_last_trade_is_not_a_final_price():
         "p": None, "reason": "no trade in the last 3 hours before the start"}
 
 
+def test_a_price_built_from_two_markets_needs_trades_made_close_together():
+    """A moneyline is normalised over two markets and a whole-number line reads its push from two strikes.
+    If one last traded hours before the other, the two numbers describe different moments and their mix
+    describes none."""
+    def close(e, stale_ticker, when):
+        def fetch(url, timeout=None, headers=None):
+            old = f"ticker={stale_ticker}&" in url
+            return {"trades": [{"yes_price_dollars": "0.4500" if old else "0.6000",
+                                "created_time": when if old else "2026-12-03T00:29:00Z"}]}, {}
+        return W.fetch_close(e, fetch=fetch, sleep=lambda s: None)
+
+    apart = {"p": None, "reason": "its markets last traded more than 30 minutes apart"}
+    home, away = "KXNBAGAME-26DEC02CHABOS-BOS", "KXNBAGAME-26DEC02CHABOS-CHA"
+    ml = only([snap("13:00", [row(market="moneyline", side="home", line=None, tk=home, tko=away)])])
+    assert close(ml, away, "2026-12-02T21:31:00Z") == apart          # both in the last three hours, three hours apart
+    assert close(ml, away, "2026-12-02T23:58:59Z") == apart
+    assert close(ml, away, "2026-12-02T23:59:00Z")["p"] == round(0.60 / 1.05, 4)
+    pair = ["KXNFLSPREAD-X-KC3", "KXNFLSPREAD-X-KC4"]                 # the push sits between the two strikes
+    whole = only([snap("13:00", [row(market="spread", side="away", line=-3.0, tk=pair[1], tkp=pair)])])
+    assert close(whole, pair[0], "2026-12-02T22:00:00Z") == apart
+    one = only([snap("13:00", [row()])])                              # one market: nothing to be apart from
+    assert close(one, "none", "")["p"] == 0.60
+
+
 def test_closes_are_fetched_once_after_the_start_for_first_sightings_only(tmp_path):
-    for s in (snap("13:00", [row(), row(game="Magic @ Mavericks", tk="KXNBATOTAL-26DEC02ORLDAL-219")]),
-              snap("13:15", [row(price="-112")]), snap("13:30", [row()])):       # Celtics line comes back at 13:30
+    def mavs(price="-106"):
+        return row(price=price, game="Magic @ Mavericks", tk="KXNBATOTAL-26DEC02ORLDAL-219")
+
+    for s in (snap("13:00", [row(), mavs()]), snap("13:15", [row(price="-112"), mavs("-112")]),
+              snap("13:30", [row(), mavs("-112")])):                     # the Celtics line comes back at 13:30
         W.write_snapshot(tmp_path, s)
     calls = []
 
@@ -324,20 +439,45 @@ def _lines(tmp_path, n, **kw):
     return rows
 
 
+def test_final_prices_are_fetched_for_lines_set_aside_too(tmp_path):
+    W.write_snapshot(tmp_path, snap("13:00", [row(p_mid=0.60, suspect=True)]))
+    out = W.update_closes(tmp_path, now_iso="2026-12-03T01:00:00Z",
+                          fetch=lambda url, timeout=None, headers=None: (_TRADE, {}), sleep=lambda s: None)
+    assert (out["fetched"], out["stored"]) == (1, 1) and W.load_closes(tmp_path)[W.line_key(row())]["p"] == 0.5
+
+
+def test_a_line_first_seen_out_of_range_is_judged_from_the_snapshot_it_counted_from(tmp_path):
+    """Its final price has to be a trade made since it counted (13:15), not since it was first set aside (13:00)."""
+    start = "2026-12-02T14:00Z"
+    for s in (snap("13:00", [row(p_mid=0.60, suspect=True, start=start)]), snap("13:15", [row(p_mid=0.545, start=start)])):
+        W.write_snapshot(tmp_path, s)
+    trade = {"trades": [{"yes_price_dollars": "0.5500", "created_time": "2026-12-02T13:10:00Z"}]}
+    W.update_closes(tmp_path, now_iso="2026-12-02T14:05:00Z",
+                    fetch=lambda url, timeout=None, headers=None: (trade, {}), sleep=lambda s: None)
+    assert W.load_closes(tmp_path) == {
+        W.line_key(row(start=start)): {"p": None, "reason": "no trade since the line was first seen"}}
+
+
 def test_a_failed_fetch_loses_nothing_else_and_is_given_up_after_a_day(tmp_path):
     rows = _lines(tmp_path, 3)
+    calls = []
 
     def fetch(url, timeout=None, headers=None):
+        calls.append(url)
         if "ticker=KXNBATOTAL-GAME1&" in url:
             raise FetchError("HTTP 404: no such market")
         return _TRADE, {}
 
     out = W.update_closes(tmp_path, now_iso="2026-12-03T01:00:00Z", fetch=fetch, sleep=lambda s: None)
     assert out == {"fetched": 2, "failed": 1, "waiting": 1, "stored": 2}
-    assert sorted(W.load_closes(tmp_path)) == sorted(W.line_key(r) for r in (rows[0], rows[2]))
-    # a day after the start it still fails: recorded as missing, so nothing waits on it for ever
+    closes = W.load_closes(tmp_path)
+    assert closes[W.line_key(rows[0])]["p"] == 0.5 and closes[W.line_key(rows[2])]["p"] == 0.5
+    assert closes[W.line_key(rows[1])] == {"p": None, "reason": "could not be fetched (FetchError)", "retry": 1}
+    out = W.update_closes(tmp_path, now_iso="2026-12-03T01:15:00Z", fetch=fetch, sleep=lambda s: None)
+    assert out == {"fetched": 0, "failed": 1, "waiting": 1, "stored": 2} and len(calls) == 4       # asked again
+    # a day after the start it has only ever failed: recorded as missing, and not asked for again
     out = W.update_closes(tmp_path, now_iso="2026-12-04T00:30:00Z", fetch=fetch, sleep=lambda s: None)
-    assert out == {"fetched": 0, "failed": 1, "waiting": 0, "stored": 3}
+    assert out == {"fetched": 0, "failed": 0, "waiting": 0, "stored": 3} and len(calls) == 4
     assert W.load_closes(tmp_path)[W.line_key(rows[1])] == {"p": None, "reason": "could not be fetched (FetchError)"}
 
 
@@ -364,7 +504,7 @@ def test_a_run_stops_when_the_exchange_is_not_answering(tmp_path):
 
     out = W.update_closes(tmp_path, now_iso="2026-12-03T01:00:00Z", fetch=down, sleep=lambda s: None)
     assert out == {"fetched": 0, "failed": 2, "waiting": 5, "stored": 0} and len(calls) == 2
-    assert not (tmp_path / "closes.json").exists()
+    assert [c.get("retry") for c in W.load_closes(tmp_path).values()] == [1, 1]       # remembered, not answered
 
 
 def test_lines_that_keep_failing_do_not_hold_up_later_games(tmp_path):
@@ -379,7 +519,7 @@ def test_lines_that_keep_failing_do_not_hold_up_later_games(tmp_path):
 
     out = W.update_closes(tmp_path, now_iso="2026-12-03T04:00:00Z", fetch=fetch, sleep=lambda s: None)
     assert out == {"fetched": 1, "failed": 2, "waiting": 2, "stored": 1}
-    assert list(W.load_closes(tmp_path)) == [W.line_key(fresh)]
+    assert [k for k, c in W.load_closes(tmp_path).items() if W.settled(c)] == [W.line_key(fresh)]
 
 
 # ---------------------------------------------------------------------------
@@ -445,6 +585,10 @@ def test_still_there_counts_only_lines_that_could_be_watched_that_long():
     assert still([at("13:08:30", [row()]), at("13:17:00", [row()])])["15"] == nothing      # 8.5 minutes is too early
     # found gone at a late check: it counts against the mark, never for it
     assert still([snap("13:00", [row()]), snap("13:40", [row(price="-115")])])["15"] == {"n": 1, "share": 0.0}
+    # first seen 20 minutes before its game and found gone 15 minutes later: that says something about the
+    # 15-minute mark and nothing about 30, which this line could never have reached
+    short = [snap("00:10", [row()], day="2026-12-03"), snap("00:25", [row(price="-115")], day="2026-12-03")]
+    assert still(short) == {"15": {"n": 1, "share": 0.0}, "30": nothing, "60": nothing, "120": nothing, "240": nothing}
     # the game started before the next snapshot: no check happened, so nothing is known
     cut = [snap("00:14", [row()], day="2026-12-03"), snap("00:31", [], day="2026-12-03")]
     assert still(cut)["15"] == nothing and W.report(cut, {})["lasted"]["ended"] == 0
@@ -481,6 +625,51 @@ def test_two_lines_of_one_game_count_as_one_game():
     assert v["n"] == 3 and v["games"] == 2 and v["at_close"] == pytest.approx(m, abs=1e-4) and v["t"] == pytest.approx(t, abs=1e-3)
 
 
+def _trade_before(url, price="0.5000"):
+    """A trade made one minute before the cut-off the request asks for."""
+    made = datetime.fromtimestamp(int(url.split("max_ts=")[1].split("&")[0]) - 60, timezone.utc)
+    return {"trades": [{"yes_price_dollars": price, "created_time": made.strftime("%Y-%m-%dT%H:%M:%SZ")}]}, {}
+
+
+def test_lines_whose_fetch_failed_go_to_the_back_of_the_queue(tmp_path):
+    """Two lines that always fail are listed ahead of three that answer.  The first run stops at the two; the
+    next asks the three first.  And the next evening's failing lines cannot keep the first evening's out of
+    reach for ever: what has only ever failed is recorded as missing a day after its start."""
+    def bad(i, **kw):
+        return row(game=f"Away {i} @ Home {i}", tk=f"KXNBATOTAL-STUCK{i}", **kw)
+
+    def good(i, **kw):
+        return row(game=f"Road {i} @ Host {i}", tk=f"KXNBATOTAL-FINE{i}", **kw)
+
+    asked = []
+
+    def fetch(url, timeout=None, headers=None):
+        asked.append(url.split("ticker=KXNBATOTAL-")[1].split("&")[0])
+        if "STUCK" in url:
+            raise FetchError("HTTP 404")
+        return _trade_before(url)
+
+    def run(now):
+        del asked[:]
+        return W.update_closes(tmp_path, now_iso=now, fetch=fetch, sleep=lambda s: None)
+
+    W.write_snapshot(tmp_path, snap("13:00", [bad(0), bad(1), good(0), good(1), good(2)]))
+    assert run("2026-12-03T01:00:00Z") == {"fetched": 0, "failed": 2, "waiting": 5, "stored": 0}
+    assert run("2026-12-03T01:15:00Z") == {"fetched": 3, "failed": 2, "waiting": 2, "stored": 3}
+    assert asked == ["FINE0", "FINE1", "FINE2", "STUCK0", "STUCK1"]
+    late = "2026-12-04T00:30Z"                                        # the next evening, two more that always fail
+    W.write_snapshot(tmp_path, snap("13:00", [bad(2, start=late), bad(3, start=late), good(3, start=late)],
+                                    day="2026-12-03"))
+    assert run("2026-12-04T00:45:00Z") == {"fetched": 0, "failed": 2, "waiting": 3, "stored": 5}
+    assert asked == ["STUCK2", "STUCK3"]                              # the first evening's two are not asked again
+    assert run("2026-12-04T01:00:00Z") == {"fetched": 1, "failed": 2, "waiting": 2, "stored": 6}
+    assert asked == ["FINE3", "STUCK2", "STUCK3"]
+    closes = W.load_closes(tmp_path)
+    assert closes[W.line_key(bad(0))] == {"p": None, "reason": "could not be fetched (FetchError)"}
+    assert closes[W.line_key(bad(2, start=late))] == {"p": None, "reason": "could not be fetched (FetchError)", "retry": 2}
+    assert sum(1 for c in closes.values() if c.get("p") == 0.5) == 4
+
+
 def test_report_shows_lines_still_waiting_for_a_final_price_and_why_others_have_none():
     """A stall must show where the report is read: lines whose game has started and that have no answer yet."""
     names = ("Hornets @ Celtics", "Magic @ Mavericks", "Kings @ Suns")
@@ -495,6 +684,14 @@ def test_report_shows_lines_still_waiting_for_a_final_price_and_why_others_have_
     before = W.report(snaps[:1], {})["value"]                        # the games have not started: nothing is late
     assert before["waiting"] == 0 and before["missing"] == {}
     assert "waiting for a final price" not in W.render_markdown(W.report(snaps[:1], {}))
+    # the snapshots stopped before the games started (the window ended, or the scans are failing too): what
+    # counts is the time the report is written
+    assert W.report(snaps[:1], {}, now="2026-12-03T02:00:00Z")["value"]["waiting"] == 3
+    assert W.report(snaps[:1], {}, now="2026-12-03T00:29:00Z")["value"]["waiting"] == 0
+    # a fetch that failed and will be tried again is waiting, not missing
+    failed = {W.line_key(row(game=names[0])): {"p": None, "reason": "could not be fetched (FetchError)", "retry": 2}}
+    v = W.report(snaps, failed)["value"]
+    assert (v["waiting"], v["no_final_price"], v["missing"]) == (3, 0, {})
 
 
 def test_first_sight_and_final_price_are_averaged_the_same_way():
@@ -605,14 +802,25 @@ def test_scan_league_fetches_the_exchange_once_for_all_dates(fixture_json):
 def test_cli_watch_report_and_close(tmp_path, capsys, monkeypatch):
     for s in _three_games():
         W.write_snapshot(tmp_path, s)
+    monkeypatch.setattr(W, "_now", lambda: datetime(2026, 12, 2, 20, 0, tzinfo=timezone.utc))
     assert main(["watch", "report", "--data", str(tmp_path)]) == 0
     rep = json.loads(capsys.readouterr().out)
-    assert rep["lines"]["qualified"] == 3 and rep["verdict"]["status"] == "collecting"
+    assert rep["lines"]["qualified"] == 3 and rep["verdict"]["status"] == "collecting" and rep["value"]["waiting"] == 0
     assert main(["watch", "report", "--data", str(tmp_path), "--format", "md"]) == 0
     assert capsys.readouterr().out.startswith("# Line watch")
-    monkeypatch.setattr(W, "_now", lambda: datetime(2026, 12, 2, 20, 0, tzinfo=timezone.utc))
     assert main(["watch", "close", "--data", str(tmp_path)]) == 0     # before the games start: nothing to fetch
     assert json.loads(capsys.readouterr().out) == {"fetched": 0, "failed": 0, "waiting": 3, "stored": 0}
+    # after the start, with an exchange that does not answer: said in the exit code, and the report counts the wait
+    monkeypatch.setattr(W, "_now", lambda: datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc))
+
+    def down(e, fetch=None, sleep=None):
+        raise FetchError("HTTP 503")
+
+    monkeypatch.setattr(W, "fetch_close", down)
+    assert main(["watch", "close", "--data", str(tmp_path)]) == 1
+    assert json.loads(capsys.readouterr().out) == {"fetched": 0, "failed": 2, "waiting": 3, "stored": 0}
+    assert main(["watch", "report", "--data", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["value"]["waiting"] == 3
 
 
 def test_cli_watch_snap_exits_non_zero_when_the_scan_fails(tmp_path, capsys, monkeypatch):

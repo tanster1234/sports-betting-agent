@@ -540,8 +540,11 @@ def cmd_watch(a):
             a.exit_code = 1                    # a scheduled run with no data must show as failed
         return out
     if a.action == "close":
-        return W.update_closes(a.data)
-    rep = W.report(W.read_snapshots(a.data), W.load_closes(a.data))
+        out = W.update_closes(a.data)
+        if out["failed"]:
+            a.exit_code = 1                    # some fetches failed: the scheduled job warns, the next run tries again
+        return out
+    rep = W.report(W.read_snapshots(a.data), W.load_closes(a.data), now=W._iso(W._now()))
     return W.render_markdown(rep) if a.format == "md" else rep
 
 
