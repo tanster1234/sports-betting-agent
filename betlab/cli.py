@@ -531,6 +531,23 @@ def cmd_review(a):
     return rep
 
 
+def cmd_watch(a):
+    """Line watch: snapshot every book line against the exchange (snap), fetch final prices (close), report."""
+    from . import watch as W
+    if a.action == "snap":
+        out = W.snap(a.data, leagues=a.leagues or W.LEAGUES, days=a.days, profile=load_profile(a.profile), until=a.until)
+        if out["status"] == "failed":
+            a.exit_code = 1                    # a scheduled run with no data must show as failed
+        return out
+    if a.action == "close":
+        out = W.update_closes(a.data)
+        if out["failed"]:
+            a.exit_code = 1                    # some fetches failed: the scheduled job warns, the next run tries again
+        return out
+    rep = W.report(W.read_snapshots(a.data), W.load_closes(a.data), now=W._iso(W._now()))
+    return W.render_markdown(rep) if a.format == "md" else rep
+
+
 def cmd_wnba(a):
     from . import wnba
     model = wnba.fit_model(until=a.until)
@@ -1461,6 +1478,21 @@ def build_parser() -> argparse.ArgumentParser:
                    help="card: the scorecard document the Today's Bet page shows")
     s.set_defaults(fn=cmd_review)
 
+    s = sub.add_parser("watch", help="line watch: how long does a book's line stay better than the sharp price? "
+                                     "snap = one snapshot of every DraftKings main line against Kalshi, close = "
+                                     "final prices of the lines that qualified, report = how often, how long and "
+                                     "what they were worth")
+    s.add_argument("action", choices=["snap", "close", "report"])
+    s.add_argument("--data", required=True, help="the watch's data directory (snapshots/, closes.json)")
+    s.add_argument("--leagues", nargs="+", choices=["mlb", "nba", "ncaaf", "nfl", "nhl", "wnba"],
+                   help="snap: leagues to scan (default nfl ncaaf nba nhl)")
+    s.add_argument("--days", type=int, default=2, help="snap: Eastern dates to scan, from today (default 2)")
+    s.add_argument("--until", help="snap: last Eastern date of the measuring window (YYYY-MM-DD); nothing is "
+                                   "fetched after it")
+    s.add_argument("--profile")
+    s.add_argument("--format", default="json", choices=["json", "md"], help="report: md for plain words")
+    s.set_defaults(fn=cmd_watch)
+
     s = sub.add_parser("wnba", help="WNBA ratings / predictions / pricing from bundled data")
     s.add_argument("action", choices=["ratings", "predict", "price", "calibrate", "series"])
     s.add_argument("--until", help="fit only on games before this date (YYYY-MM-DD)")
@@ -1628,4 +1660,4 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps({"error": type(exc).__name__, "message": str(exc)}, indent=2))
         return 1
     _out(res, getattr(args, "format", "json"))
-    return 0
+    return int(getattr(args, "exit_code", 0) or 0)

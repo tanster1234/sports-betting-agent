@@ -117,3 +117,19 @@ scan files> --date YYYY-MM-DD` gives one compact document (the morning price aga
 with `close`, `moved` and `res` to fill in from the book's own closing line once the games are
 over). Stored one per day, it shows whether value at the close keeps rising with the morning gap,
 which is the evidence the `lane:slow-line` test rests on.
+
+**Line watch: how long a good-looking line lasts.** One look a day cannot tell a slow book from a slow
+exchange. `python3 -m betlab watch snap --data <dir>` stores one snapshot of every DraftKings main line
+against Kalshi; the scheduled job `.github/workflows/line-watch.yml` runs it every 15 minutes and keeps the
+data on the `line-watch-data` branch. `watch close` fetches the exchange's last trade before the start for
+each line that was at least 1% better than the sharp price, and `watch report --format md` says how often
+such lines appear, how long they last, why they end (the book moved, the sharp price moved, the number
+changed) and what they were worth at the final price, at first sight and 10+ minutes later. Each game
+counts once; the verdict (collecting / proven / watch / stopped) uses the review's thresholds. Three things
+to know when reading it: a line counts only from the snapshot in which it is within 5 points of the book's
+own no-vig price (further off, a wrong match or a stale feed is likelier than a slow book), and one that
+never is gets listed, not counted; a final price needs a trade made after the line was first seen and in the
+last 3 hours before the start, so some lines have none; and a "Waiting" line means final prices have
+stalled, which is a fault to report, not a result. Read
+`REPORT.md` on the data branch (`git fetch origin line-watch-data && git show FETCH_HEAD:REPORT.md`) before
+saying anything about beating a book on speed.

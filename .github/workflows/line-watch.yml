@@ -1,0 +1,84 @@
+name: line-watch
+
+# How long does a DraftKings line stay better than the sharp price, and what is it worth?
+# Every 15 minutes: one snapshot of every main line against the Kalshi exchange, the final price of
+# each line that qualified once its game has started, and a refreshed REPORT.md, all committed to the
+# `line-watch-data` branch.  Free public data only (ESPN and Kalshi), no keys.  A measuring tool:
+# it places no bets and sends nothing anywhere else.
+#
+# Scheduled runs only happen on the repository's default branch.  A push that changes the watcher
+# runs it once as a self-test and stores nothing.  After WATCH_UNTIL the snapshots stop; remove the
+# schedule (or move the date) when the measurement is over.
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/line-watch.yml"
+      - "betlab/watch.py"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: line-watch
+  cancel-in-progress: false
+
+env:
+  WATCH_UNTIL: "2026-12-20"          # last Eastern date of the measuring window
+  DATA_BRANCH: line-watch-data
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch the data branch (or start it)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          url="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          data="$RUNNER_TEMP/data"
+          if git ls-remote --exit-code --heads "$url" "$DATA_BRANCH" >/dev/null 2>&1; then
+            git clone --quiet --depth 1 --branch "$DATA_BRANCH" "$url" "$data"
+          else
+            mkdir -p "$data"
+            git -C "$data" init --quiet --initial-branch "$DATA_BRANCH"
+            git -C "$data" remote add origin "$url"
+          fi
+      - name: Snapshot, final prices, report
+        run: |
+          set -euo pipefail
+          data="$RUNNER_TEMP/data"
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            # one failed fetch must not lose the run: the next one tries again, and the report counts the lines
+            # still waiting for a final price (`watch close` exits non-zero when any fetch failed)
+            python3 -m betlab watch snap --data "$data" --days 3 --until "$WATCH_UNTIL" || echo "::warning::snapshot failed"
+            python3 -m betlab watch close --data "$data" || echo "::warning::some final prices could not be fetched; the next run tries again"
+          else
+            python3 -m betlab watch snap --data "$data" --days 3 --until "$WATCH_UNTIL"
+            python3 -m betlab watch close --data "$data"
+          fi
+          python3 -m betlab watch report --data "$data" > "$data/report.json"
+          python3 -m betlab watch report --data "$data" --format md > "$data/REPORT.md"
+          cat "$data/REPORT.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Store on the data branch
+        if: github.event_name != 'push'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/data"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing new to store"
+            exit 0
+          fi
+          git -c user.name="line-watch" -c user.email="line-watch@users.noreply.github.com" \
+            commit --quiet -m "snapshot $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push --quiet origin "HEAD:$DATA_BRANCH"
