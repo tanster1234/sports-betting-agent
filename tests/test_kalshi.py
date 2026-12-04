@@ -441,6 +441,26 @@ def test_scan_rows_exact_interpolated_and_push(sb, mk):
                if abs(r["p_low"] * 1e4 - round(r["p_low"] * 1e4)) < 1e-9)
 
 
+def test_scan_rows_name_the_markets_their_closing_price_comes_from(sb, mk):
+    """Each row on an exact strike names the Kalshi market whose last trade before the start is its final
+    fair price: the side's own market, ``:no`` for the other side of a strike, and for a whole-number
+    line the two strikes around it (the push sits between them).  A line between strikes has none."""
+    out = _scan(sb, mk)
+    tcu = _rows(out, "TCU @ Baylor")
+    assert tcu["TCU ML"]["close"] == {"win": "KXNCAAFGAME-26OCT16TCUBAY-TCU", "push": None}
+    assert tcu["Baylor ML"]["close"] == {"win": "KXNCAAFGAME-26OCT16TCUBAY-BAY", "push": None}
+    assert tcu["Baylor -4.5"]["close"] == {"win": "KXNCAAFSPREAD-26OCT17TCUBAY-BAY5", "push": None}
+    assert tcu["TCU +4.5"]["close"] == {"win": "KXNCAAFSPREAD-26OCT17TCUBAY-BAY5:no", "push": None}
+    assert tcu["Over 50.5"]["close"] == {"win": "KXNCAAFTOTAL-26OCT17TCUBAY-51", "push": None}
+    assert tcu["Under 50.5"]["close"] == {"win": "KXNCAAFTOTAL-26OCT17TCUBAY-51:no", "push": None}
+    sj = _rows(out, "San José St @ UTEP")                     # -7 wins by over 7.5 and pushes between 6.5 and 7.5
+    pair = ["KXNCAAFSPREAD-26OCT17SJSUUTEP-SJSU7", "KXNCAAFSPREAD-26OCT17SJSUUTEP-SJSU8"]
+    assert sj["San José St -7"]["close"] == {"win": pair[1], "push": pair}
+    assert sj["UTEP +7"]["close"] == {"win": pair[0] + ":no", "push": pair}
+    nd = _rows(out, "Notre Dame @ BYU")
+    assert nd["Over 46.5"]["close"] is None and nd["Under 46.5"]["close"] is None    # between 44.5 and 47.5
+
+
 def test_unpriceable_lines_are_reported(sb, mk):
     mk = copy.deepcopy(mk)
     mk["KXNCAAFTOTAL"] = [m for m in mk["KXNCAAFTOTAL"] if m["ticker"] != "KXNCAAFTOTAL-26OCT17NDBYU-45"]
