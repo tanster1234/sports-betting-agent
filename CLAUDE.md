@@ -83,7 +83,7 @@ adult user to act on — Claude never places bets.
 ## Development
 
 ```bash
-python3 -m pytest -q          # ~545 tests, ~10 seconds, stdlib + pytest only
+python3 -m pytest -q          # ~560 tests, ~10 seconds, stdlib + pytest only
 ruff check betlab tests       # lint (config in pyproject.toml)
 python3 -m betlab -h          # CLI help
 ```
@@ -126,5 +126,7 @@ python3 -m betlab -h          # CLI help
   commits the snapshots, the final prices and `REPORT.md` to the `line-watch-data` branch. It measures how long a
   line stays at least 1% better than the sharp price and what it was worth at the exchange's last trade before the
   start; each game counts once and the verdict uses the advice review's thresholds. Logic in `betlab/watch.py`,
-  tested offline in `tests/test_watch.py`. It is a measuring tool: nothing it finds is a recommendation.
+  tested offline in `tests/test_watch.py`. The counting rules (what counts, the final price and how fresh it must
+  be) are in the module's docstring and printed in every report: change them with the tests, never because of a
+  recent run. It is a measuring tool: nothing it finds is a recommendation.
 - Skill evals live in `evals/` (see `evals/README.md`).
