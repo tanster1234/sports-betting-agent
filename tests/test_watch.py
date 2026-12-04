@@ -1,0 +1,387 @@
+"""Line watch (betlab.watch): how long does a book's line stay better than the sharp price, and what is
+it worth at the final price?
+
+Snapshots here are hand-made except where the saved Oct 17, 2026 college-football scan is used.  No network.
+"""
+
+import copy
+import json
+import math
+from datetime import datetime, timezone
+
+import pytest
+
+from betlab import kalshi as K
+from betlab import watch as W
+from betlab.cli import main
+from betlab.odds import american_to_decimal, ev
+from betlab.profile import DEFAULTS
+from betlab.review import EDGE_BAR, MIN_CLOSES
+
+PROFILE = copy.deepcopy(DEFAULTS)
+START = "2026-12-03T00:30Z"
+
+
+def row(price="-106", p_mid=0.525, game="Hornets @ Celtics", market="total", side="over", line=206.5, **kw):
+    d = american_to_decimal(price)
+    r = {"lg": "nba", "game": game, "start": START, "market": market, "side": side, "label": f"{side} {line}",
+         "line": line, "price": price, "p_mid": p_mid, "p_low": round(p_mid - 0.005, 4), "push": 0.0,
+         "ev_mid": round(p_mid * d - 1, 4), "book_p": 0.49, "liquid": True, "exact": True, "suspect": False,
+         "tk": "KXNBATOTAL-26DEC02CHABOS-207", "tkp": None}
+    r.update(kw)
+    return r
+
+
+def snap(hhmm, rows, leagues=("nba",), errors=None, day="2026-12-02"):
+    return {"ts": f"{day}T{hhmm}:00Z", "leagues": list(leagues), "errors": errors or {}, "rows": rows}
+
+
+def only(snaps):
+    eps = W.episodes(snaps)
+    assert len(eps) == 1
+    return eps[0]
+
+
+# ---------------------------------------------------------------------------
+# snapshots
+# ---------------------------------------------------------------------------
+
+def test_snapshot_keeps_every_line_and_the_market_its_final_price_comes_from(fixture_json):
+    scan = K.scan_games("ncaaf", fixture_json("espn_ncaaf_scoreboard_20261017.json"),
+                        fixture_json("kalshi_ncaaf_markets_20261017.json")["markets"], PROFILE,
+                        now_iso="2026-10-17T18:06:00Z")
+    s = W.snapshot([scan, scan], "2026-10-17T18:06:00Z")              # a line seen in two scans is kept once
+    assert s["ts"] == "2026-10-17T18:06:00Z" and s["leagues"] == ["ncaaf"] and s["errors"] == {}
+    assert len(s["rows"]) == 18
+    tcu = next(r for r in s["rows"] if r["label"] == "TCU +4.5")
+    assert tcu == {"lg": "ncaaf", "game": "TCU @ Baylor", "start": "2026-10-17T23:00Z", "market": "spread",
+                   "side": "away", "label": "TCU +4.5", "line": 4.5, "price": "-110", "p_mid": 0.505, "p_low": 0.5,
+                   "push": 0.0, "ev_mid": -0.0359, "book_p": 0.5, "liquid": True, "exact": True, "suspect": False,
+                   "tk": "KXNCAAFSPREAD-26OCT17TCUBAY-BAY5:no", "tkp": None}
+    utep = next(r for r in s["rows"] if r["label"] == "UTEP +7")      # whole number: the two strikes around it
+    assert utep["tkp"] == ["KXNCAAFSPREAD-26OCT17SJSUUTEP-SJSU7", "KXNCAAFSPREAD-26OCT17SJSUUTEP-SJSU8"]
+    assert next(r for r in s["rows"] if r["label"] == "Over 46.5")["tk"] is None     # between strikes
+
+
+def test_snapshot_records_leagues_that_failed():
+    s = W.snapshot([{"league": "nba", "rows": []}], "2026-12-02T13:00:00Z", errors={"nhl": "HTTP 429"})
+    assert s["leagues"] == ["nba"] and s["errors"] == {"nhl": "HTTP 429"} and s["rows"] == []
+
+
+def test_snapshots_round_trip_through_files_in_time_order(tmp_path):
+    a, b = snap("13:15", [row()]), snap("13:00", [row(price="-108")])
+    pa, pb = W.write_snapshot(tmp_path, a), W.write_snapshot(tmp_path, b)
+    assert pa.name == "131500Z.json.gz" and pa.parent.name == "2026-12-02" and pa.parent.parent.name == "snapshots"
+    assert [s["ts"] for s in W.read_snapshots(tmp_path)] == [b["ts"], a["ts"]]
+    assert W.read_snapshots(tmp_path)[1] == a and pb.exists()
+    assert W.read_snapshots(tmp_path / "nothing-here") == []
+
+
+# ---------------------------------------------------------------------------
+# which lines count, and how long they lasted
+# ---------------------------------------------------------------------------
+
+def test_a_line_counts_only_with_a_clean_sharp_price_and_the_edge():
+    assert W.qualifies(row())                                         # -106 at 52.5%: +2.0%
+    assert not W.qualifies(row(price="-110"))                         # +0.2%: under the 1% edge
+    assert W.qualifies(row(price="-110"), min_edge=0.0)
+    for flaw in ({"liquid": False}, {"exact": False}, {"suspect": True}, {"ev_mid": None}):
+        assert not W.qualifies(row(**flaw))
+
+
+def test_episode_runs_while_the_line_keeps_qualifying_and_the_book_moving_ends_it():
+    e = only([snap("13:00", [row()]), snap("13:15", [row()]), snap("13:30", [row(price="-112")])])
+    assert (e["first"], e["last"], e["end"]) == ("2026-12-02T13:00:00Z", "2026-12-02T13:15:00Z", "2026-12-02T13:30:00Z")
+    assert e["seen_min"] == 15 and e["upper_min"] == 30 and e["n_seen"] == 2 and e["nth"] == 1
+    assert e["reason"] == "book moved"
+    assert e["price"] == "-106" and e["p_mid"] == 0.525 and e["ev"] == row()["ev_mid"]
+    assert e["hrs"] == 11.5                                           # first seen 11.5 h before the 00:30Z start
+    assert e["key"] == "nba|Hornets @ Celtics|2026-12-03T00:30Z|total|over|206.5"
+    assert e["tk"] == "KXNBATOTAL-26DEC02CHABOS-207" and e["tkp"] is None
+
+
+def test_why_an_episode_ended():
+    def end(*later):
+        return only([snap("13:00", [row()]), *later])
+
+    assert end(snap("13:15", [row(p_mid=0.50)]))["reason"] == "sharp moved"            # same price, lower fair chance
+    assert end(snap("13:15", [row(price="-112", p_mid=0.50)]))["reason"] == "both moved"
+    assert end(snap("13:15", [row(liquid=False)]))["reason"] == "no clean sharp price"
+    moved = end(snap("13:15", [row(line=205.5, p_mid=0.5)]))          # the book changed its number
+    assert moved["reason"] == "line moved" and moved["seen_min"] == 0 and moved["upper_min"] == 15
+    assert end(snap("13:15", [row(price="-115", game="Magic @ Mavericks")]))["reason"] == "taken down"
+    still = end(snap("13:15", [row()]))                               # still there when the data ends
+    assert still["reason"] is None and still["end"] is None and still["upper_min"] is None and still["seen_min"] == 15
+
+
+def test_a_failed_scan_does_not_end_an_episode():
+    e = only([snap("13:00", [row()]), snap("13:15", [], leagues=(), errors={"nba": "HTTP 429"}),
+              snap("13:30", [row()]), snap("13:45", [row(price="-115")])])
+    assert e["n_seen"] == 2 and e["seen_min"] == 30 and e["upper_min"] == 45 and e["reason"] == "book moved"
+
+
+def test_the_start_of_the_game_ends_an_episode():
+    late = [snap("00:00", [row()], day="2026-12-03"), snap("00:15", [row()], day="2026-12-03"),
+            snap("00:45", [], day="2026-12-03")]                      # the game started at 00:30
+    e = only(late)
+    assert e["reason"] == "game started" and e["seen_min"] == 15 and e["upper_min"] == 30 and e["end"] == "2026-12-03T00:30:00Z"
+
+
+def test_a_line_that_comes_back_is_a_second_episode():
+    eps = W.episodes([snap("13:00", [row()]), snap("13:15", [row(price="-112")]), snap("13:30", [row()]),
+                      snap("13:45", [row(price="-112")])])
+    assert [(e["nth"], e["first"][11:16], e["reason"]) for e in eps] == [(1, "13:00", "book moved"), (2, "13:30", "book moved")]
+
+
+def test_later_sightings_are_kept_for_a_bettor_who_acts_on_an_alert():
+    e = only([snap("13:00", [row()]), snap("13:15", [row(price="-104")]), snap("13:30", [row(price="-105")]),
+              snap("13:45", [row(price="-115")])])
+    assert e["later"] == [{"min": 15, "price": "-104", "ev": row(price="-104")["ev_mid"]},
+                          {"min": 30, "price": "-105", "ev": row(price="-105")["ev_mid"]}]
+    assert W.delayed_price(e, 10) == "-104" and W.delayed_price(e, 20) == "-105" and W.delayed_price(e, 31) is None
+
+
+# ---------------------------------------------------------------------------
+# the final price
+# ---------------------------------------------------------------------------
+
+def _trades(prices):
+    def fetch(url, timeout=None, headers=None):
+        t = next((k for k in sorted(prices, key=len, reverse=True) if f"ticker={k}&" in url), None)
+        if t is None or prices[t] is None:
+            return {"trades": []}, {}
+        return {"trades": [{"yes_price_dollars": prices[t], "created_time": "2026-12-03T00:29:00Z"}]}, {}
+    return fetch
+
+
+def test_final_price_is_the_last_trade_before_the_start():
+    e = only([snap("13:00", [row()])])
+    c = W.fetch_close(e, fetch=_trades({"KXNBATOTAL-26DEC02CHABOS-207": "0.4600"}), sleep=lambda s: None)
+    assert c == {"p": 0.46, "push": 0.0, "at": "2026-12-03T00:29:00Z"}
+    assert W.value(c, "-106") == pytest.approx(ev(0.46, american_to_decimal("-106")), abs=1e-9)
+    under = only([snap("13:00", [row(side="under", tk="KXNBATOTAL-26DEC02CHABOS-207:no")])])
+    assert W.fetch_close(under, fetch=_trades({"KXNBATOTAL-26DEC02CHABOS-207": "0.4600"}), sleep=lambda s: None)["p"] == 0.54
+
+
+def test_final_price_of_a_whole_number_line_includes_the_push():
+    pair = ["KXNFLSPREAD-X-KC3", "KXNFLSPREAD-X-KC4"]                 # wins by over 2.5 / over 3.5
+    fav = only([snap("13:00", [row(market="spread", side="away", line=-3.0, tk=pair[1], tkp=pair)])])
+    dog = only([snap("13:00", [row(market="spread", side="home", line=3.0, tk=pair[0] + ":no", tkp=pair)])])
+    fetch = _trades({pair[0]: "0.5300", pair[1]: "0.4400"})
+    cf, cd = W.fetch_close(fav, fetch=fetch, sleep=lambda s: None), W.fetch_close(dog, fetch=fetch, sleep=lambda s: None)
+    assert cf["p"] == 0.44 and cf["push"] == pytest.approx(0.09) and cd["p"] == 0.47 and cd["push"] == pytest.approx(0.09)
+    assert W.value(cf, "-105") == pytest.approx(ev(0.44, american_to_decimal("-105"), 0.09), abs=1e-9)
+
+
+def test_no_trade_means_no_final_price():
+    e = only([snap("13:00", [row()])])
+    c = W.fetch_close(e, fetch=_trades({"KXNBATOTAL-26DEC02CHABOS-207": None}), sleep=lambda s: None)
+    assert c["p"] is None and c["reason"] == "no trade before the start" and W.value(c, "-106") is None
+    assert W.fetch_close(only([snap("13:00", [row(tk=None)])]), fetch=_trades({}), sleep=lambda s: None) == {
+        "p": None, "reason": "no exact market for this line"}
+
+
+def test_closes_are_fetched_once_after_the_start_for_first_sightings_only(tmp_path):
+    for s in (snap("13:00", [row(), row(game="Magic @ Mavericks", tk="KXNBATOTAL-26DEC02ORLDAL-219")]),
+              snap("13:15", [row(price="-112")]), snap("13:30", [row()])):       # Celtics line comes back at 13:30
+        W.write_snapshot(tmp_path, s)
+    calls = []
+
+    def fetch(url, timeout=None, headers=None):
+        calls.append(url)
+        return {"trades": [{"yes_price_dollars": "0.5000", "created_time": "2026-12-03T00:29:00Z"}]}, {}
+
+    early = W.update_closes(tmp_path, now_iso="2026-12-02T23:00:00Z", fetch=fetch, sleep=lambda s: None)
+    assert early == {"fetched": 0, "waiting": 2, "stored": 0} and not calls        # the games have not started
+    done = W.update_closes(tmp_path, now_iso="2026-12-03T01:00:00Z", fetch=fetch, sleep=lambda s: None)
+    assert done == {"fetched": 2, "waiting": 0, "stored": 2} and len(calls) == 2
+    again = W.update_closes(tmp_path, now_iso="2026-12-03T02:00:00Z", fetch=fetch, sleep=lambda s: None)
+    assert again == {"fetched": 0, "waiting": 0, "stored": 2} and len(calls) == 2  # kept, not asked again
+    closes = json.loads((tmp_path / "closes.json").read_text())
+    assert set(closes) == {"nba|Hornets @ Celtics|2026-12-03T00:30Z|total|over|206.5",
+                           "nba|Magic @ Mavericks|2026-12-03T00:30Z|total|over|206.5"}
+
+
+# ---------------------------------------------------------------------------
+# the report
+# ---------------------------------------------------------------------------
+
+def _mean_t(xs):
+    m = sum(xs) / len(xs)
+    se = math.sqrt(sum((x - m) ** 2 for x in xs) / (len(xs) - 1) / len(xs))
+    return m, m / se
+
+
+def _three_games():
+    """Celtics over: seen 13:00-13:30, book moves 13:45.  Mavericks over: seen 13:00 only, sharp moves.
+    Thunder spread: both sides of one game do not occur; one line seen 13:15, still open at the end (14:00).
+    A fourth line never qualifies."""
+    a = dict(game="Hornets @ Celtics", tk="KXNBATOTAL-26DEC02CHABOS-207")
+    b = dict(game="Magic @ Mavericks", tk="KXNBATOTAL-26DEC02ORLDAL-219", line=218.5)
+    c = dict(game="Nets @ Thunder", market="spread", side="home", line=-11.5, tk="KXNBASPREAD-26DEC02BKNOKC-OKC12")
+    dull = row(price="-115", game="Kings @ Suns", tk="KXNBATOTAL-26DEC02SACPHX-230")
+    return [snap("13:00", [row(**a), row(**b), dull]),
+            snap("13:15", [row(price="-104", **a), row(p_mid=0.50, **b), row(**c), dull]),
+            snap("13:30", [row(**a), row(p_mid=0.50, **b), row(**c), dull]),
+            snap("13:45", [row(price="-112", **a), row(p_mid=0.50, **b), row(**c), dull]),
+            snap("14:00", [row(price="-112", **a), row(p_mid=0.50, **b), row(**c), dull])]
+
+
+def test_report_how_often_how_long_and_why():
+    rep = W.report(_three_games(), {})
+    assert rep["window"] == {"from": "2026-12-02T13:00:00Z", "to": "2026-12-02T14:00:00Z", "snapshots": 5, "every_min": 15.0}
+    assert rep["lines"] == {"clean": 4, "qualified": 3, "share": 0.75, "reopened": 0}
+    # Celtics lasted 30 (gone by 45), Mavericks 0 (gone by 15), Thunder 45 and still open
+    assert rep["lasted"]["median_min"] == 30 and rep["lasted"]["n"] == 3
+    assert rep["lasted"]["still_there"] == {"15": {"n": 3, "share": round(2 / 3, 4)}, "30": {"n": 3, "share": round(2 / 3, 4)},
+                                            "60": {"n": 2, "share": 0.0}, "120": {"n": 2, "share": 0.0},
+                                            "240": {"n": 2, "share": 0.0}}
+    assert rep["ended"] == {"book moved": 1, "sharp moved": 1, "still there": 1}
+    assert rep["value"]["n"] == 0 and rep["verdict"]["status"] == "collecting"
+    assert rep["verdict"]["why"] == f"{MIN_CLOSES} more games with a final price needed"
+
+
+def test_report_values_each_game_once_at_the_final_price():
+    snaps = _three_games()
+    closes = {"nba|Hornets @ Celtics|2026-12-03T00:30Z|total|over|206.5": {"p": 0.46, "push": 0.0},
+              "nba|Magic @ Mavericks|2026-12-03T00:30Z|total|over|218.5": {"p": 0.56, "push": 0.0},
+              "nba|Nets @ Thunder|2026-12-03T00:30Z|spread|home|-11.5": {"p": None, "reason": "no trade before the start"}}
+    v = W.report(snaps, closes)["value"]
+    d = american_to_decimal("-106")
+    vals = [0.46 * d - 1, 0.56 * d - 1]
+    m, t = _mean_t(vals)
+    assert v["n"] == 2 and v["games"] == 2 and v["no_final_price"] == 1
+    assert v["at_first_sight"] == pytest.approx(row()["ev_mid"], abs=1e-4)
+    assert v["at_close"] == pytest.approx(m, abs=1e-4) and v["t"] == pytest.approx(t, abs=1e-3) and v["positive"] == 0.5
+    # a bettor acting 10+ minutes after the first sighting: Celtics at -104 (13:15), Mavericks already gone
+    late = W.report(snaps, closes)["delayed"]
+    assert late == {"minutes": 10, "n": 1, "games": 1, "gone": 1, "at_close": round(0.46 * american_to_decimal("-104") - 1, 4),
+                    "t": None}
+
+
+def test_two_lines_of_one_game_count_as_one_game():
+    a = dict(game="Hornets @ Celtics")
+    snaps = [snap("13:00", [row(**a), row(market="moneyline", side="home", line=None, tk="KXNBAGAME-26DEC02CHABOS-BOS", **a),
+                            row(game="Magic @ Mavericks", tk="KXNBATOTAL-26DEC02ORLDAL-219")])]
+    closes = {"nba|Hornets @ Celtics|2026-12-03T00:30Z|total|over|206.5": {"p": 0.50, "push": 0.0},
+              "nba|Hornets @ Celtics|2026-12-03T00:30Z|moneyline|home|None": {"p": 0.54, "push": 0.0},
+              "nba|Magic @ Mavericks|2026-12-03T00:30Z|total|over|206.5": {"p": 0.56, "push": 0.0}}
+    v = W.report(snaps, closes)["value"]
+    d = american_to_decimal("-106")
+    m, t = _mean_t([(0.50 * d - 1 + 0.54 * d - 1) / 2, 0.56 * d - 1])
+    assert v["n"] == 3 and v["games"] == 2 and v["at_close"] == pytest.approx(m, abs=1e-4) and v["t"] == pytest.approx(t, abs=1e-3)
+
+
+def test_verdict_uses_the_review_thresholds_fixed_in_advance():
+    assert (MIN_CLOSES, EDGE_BAR) == (30, 0.02)
+    assert W.verdict(29, 0.08, 5.0) == {"status": "collecting", "why": "1 more game with a final price needed"}
+    assert W.verdict(30, 0.05, 2.0)["status"] == "proven"
+    assert W.verdict(30, 0.05, 1.9)["status"] == "collecting"
+    assert W.verdict(30, 0.019, 3.0)["status"] == "watch"
+    assert W.verdict(30, -0.01, -1.0)["status"] == "stopped"
+    assert W.verdict(40, -0.01, -0.5)["status"] == "watch"
+    assert "book was not slow" in W.verdict(30, -0.03, -2.0)["why"]
+
+
+def test_markdown_report_reads_in_plain_words():
+    closes = {"nba|Hornets @ Celtics|2026-12-03T00:30Z|total|over|206.5": {"p": 0.46, "push": 0.0},
+              "nba|Magic @ Mavericks|2026-12-03T00:30Z|total|over|218.5": {"p": 0.56, "push": 0.0}}
+    md = W.render_markdown(W.report(_three_games(), closes))
+    assert md.startswith("# Line watch")
+    for phrase in ("3 of 4 lines", "at least 1% better than the sharp price", "Still there after 15 minutes: 67%",
+                   "the book moved its price 1", "the sharp price moved 1", "2 lines in 2 games", "28 more games"):
+        assert phrase in md, phrase
+    assert "ev_mid" not in md and "nth" not in md
+    assert "as ESPN shows them, which can trail the app" in md       # the limit of this measurement, said plainly
+    one = W.render_markdown(W.report([snap("13:00", [row()])], {}))
+    assert "1 snapshot at 2026-12-02T13:00:00Z." in one and "1 of 1 lines" in one
+    assert W.render_markdown(W.report([], {})) == "# Line watch\n\nNo snapshots yet.\n"
+
+
+# ---------------------------------------------------------------------------
+# taking a snapshot
+# ---------------------------------------------------------------------------
+
+def test_dates_are_today_and_tomorrow_in_eastern_time():
+    assert W.et_dates(datetime(2026, 12, 4, 3, 30, tzinfo=timezone.utc)) == ["20261203", "20261204"]   # 10:30 PM ET Dec 3
+    assert W.et_dates(datetime(2026, 12, 4, 13, 0, tzinfo=timezone.utc), days=3) == ["20261204", "20261205", "20261206"]
+
+
+def test_snap_scans_every_league_and_survives_one_failure(tmp_path):
+    seen = []
+
+    def scanner(league, dates, profile, now_iso):
+        seen.append((league, tuple(dates)))
+        if league == "nhl":
+            raise RuntimeError("HTTP 429 from the exchange")
+        return [{"league": league, "rows": []} for _ in dates]
+
+    now = datetime(2026, 12, 4, 13, 7, 9, tzinfo=timezone.utc)
+    out = W.snap(tmp_path, leagues=("nba", "nhl"), profile=PROFILE, now=now, scanner=scanner)
+    assert seen == [("nba", ("20261204", "20261205")), ("nhl", ("20261204", "20261205"))]
+    assert out["status"] == "ok" and out["leagues"] == ["nba"] and out["errors"] == {"nhl": "RuntimeError: HTTP 429 from the exchange"}
+    assert out["file"].endswith("snapshots/2026-12-04/130709Z.json.gz") and out["rows"] == 0
+    assert W.read_snapshots(tmp_path)[0]["errors"] == out["errors"]
+
+
+def test_snap_fails_loudly_when_nothing_could_be_scanned(tmp_path):
+    def broken(league, dates, profile, now_iso):
+        raise RuntimeError("no network")
+
+    out = W.snap(tmp_path, leagues=("nba",), profile=PROFILE, now=datetime(2026, 12, 4, 13, 0, tzinfo=timezone.utc),
+                 scanner=broken)
+    assert out["status"] == "failed" and W.read_snapshots(tmp_path) == []
+
+
+def test_snap_stops_after_the_measuring_window(tmp_path):
+    def never(*a):
+        raise AssertionError("no scan after the window")
+
+    out = W.snap(tmp_path, leagues=("nba",), profile=PROFILE, now=datetime(2026, 12, 21, 13, 0, tzinfo=timezone.utc),
+                 scanner=never, until="2026-12-20")
+    assert out == {"status": "window over", "until": "2026-12-20"}
+    ok = W.snap(tmp_path, leagues=("nba",), profile=PROFILE, now=datetime(2026, 12, 21, 3, 0, tzinfo=timezone.utc),
+                scanner=lambda *a: [], until="2026-12-20")              # still Dec 20 in Eastern time
+    assert ok["status"] == "ok"
+
+
+def test_scan_league_fetches_the_exchange_once_for_all_dates(fixture_json):
+    sb, mk = fixture_json("espn_ncaaf_scoreboard_20261017.json"), fixture_json("kalshi_ncaaf_markets_20261017.json")["markets"]
+    urls = []
+
+    def fetch(url, timeout=None, headers=None):
+        urls.append(url)
+        if "espn.com" in url:
+            return sb, {}
+        series = next(s for s in mk if f"series_ticker={s}" in url)
+        return {"markets": mk[series], "cursor": ""}, {}
+
+    scans = W.scan_league("ncaaf", ["20261017", "20261018"], PROFILE, "2026-10-17T18:06:00Z", fetch=fetch, sleep=lambda s: None)
+    assert len(scans) == 2 and len(scans[0]["rows"]) == 18 and scans[0]["league"] == "ncaaf"
+    assert sum("espn.com" in u for u in urls) == 2 and sum("/markets?" in u for u in urls) == 3
+
+
+# ---------------------------------------------------------------------------
+# command line
+# ---------------------------------------------------------------------------
+
+def test_cli_watch_report_and_close(tmp_path, capsys, monkeypatch):
+    for s in _three_games():
+        W.write_snapshot(tmp_path, s)
+    assert main(["watch", "report", "--data", str(tmp_path)]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    assert rep["lines"]["qualified"] == 3 and rep["verdict"]["status"] == "collecting"
+    assert main(["watch", "report", "--data", str(tmp_path), "--format", "md"]) == 0
+    assert capsys.readouterr().out.startswith("# Line watch")
+    monkeypatch.setattr(W, "_now", lambda: datetime(2026, 12, 2, 20, 0, tzinfo=timezone.utc))
+    assert main(["watch", "close", "--data", str(tmp_path)]) == 0     # before the games start: nothing to fetch
+    assert json.loads(capsys.readouterr().out) == {"fetched": 0, "waiting": 3, "stored": 0}
+
+
+def test_cli_watch_snap_exits_non_zero_when_the_scan_fails(tmp_path, capsys, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr(W, "scan_league", broken)
+    assert main(["watch", "snap", "--data", str(tmp_path), "--leagues", "nba"]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "failed"
