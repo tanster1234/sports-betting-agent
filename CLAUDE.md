@@ -83,7 +83,7 @@ adult user to act on — Claude never places bets.
 ## Development
 
 ```bash
-python3 -m pytest -q          # ~570 tests, ~10 seconds, stdlib + pytest only
+python3 -m pytest -q          # ~580 tests, ~10 seconds, stdlib + pytest only
 ruff check betlab tests       # lint (config in pyproject.toml)
 python3 -m betlab -h          # CLI help
 ```
@@ -129,4 +129,9 @@ python3 -m betlab -h          # CLI help
   tested offline in `tests/test_watch.py`. The counting rules (what counts, the final price and how fresh it must
   be) are in the module's docstring and printed in every report: change them with the tests, never because of a
   recent run. It is a measuring tool: nothing it finds is a recommendation.
+- NBA props paper test (`scripts/nba_props/`, its README has the daily run and the fresh-machine set-up): the only part that needs
+  numpy/scikit-learn, so it stays out of `betlab`. DraftKings' prop lines come from ESPN's odds feed; picks, grading and the gate in
+  `tests/test_nba_props.py` (the model test runs only where numpy is installed). The gate and the one-look-a-day rule were fixed before
+  the first pick: change them only with the docs and tests, never because of a recent run. Its picks are never bets until the gate
+  says proven.
 - Skill evals live in `evals/` (see `evals/README.md`).

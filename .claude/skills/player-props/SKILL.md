@@ -16,6 +16,13 @@ Props are where books are thinnest — hundreds of markets per night, lower limi
 **minutes and role** view, not from "she's been hot". Everything below runs through
 `python3 -m betlab prop ...` (repo root).
 
+**What 269,000 NBA prop lines say** (ESPN BET Dec 2023 - Nov 2025, DraftKings Oct 20 - Dec 23, 2026;
+`scripts/research/2026-12-25-nba-props/`): overs are the overpriced side (every over −9% per $1, every under −3.4%
+to −4.2%; at DraftKings this season assists and threes cost the same on both sides), so an over needs about 3 more points of win chance than an under to break even, and a prop boost is best spent on an under. The popular
+angles lose: overs when a teammate is out (−8% to −9%), overs on a hot streak (−4% to −9%), overs against a soft defense (−7%). The one thing that held up is
+DraftKings' *opening* line, often set too high and drifting back by game time; it is on paper in `scripts/nba_props/` and is not
+a bet until its gate says proven.
+
 ## Workflow
 
 1. **What does the market think?** Back out the projection implied by the two-way price:

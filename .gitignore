@@ -34,3 +34,6 @@ data/tennis/sackmann/
 # MLB raw games: ESPN scores + closing odds downloaded by scripts/refresh_mlb_data.py,
 # not redistributed; only data/mlb/calibration.json is committed
 data/mlb/games.csv
+
+# NBA props paper test: lines and box scores downloaded by scripts/nba_props/, the environment and the paper picks
+data/nba/

@@ -1,0 +1,54 @@
+NBA PLAYER PROPS: IS THERE AN EDGE?  Design written Dec 25, 2026 (9:45 PM ET), before any strategy result was looked at.
+What had been seen when this was written: file layout, side order, margins, that latest lines are pre-game closes.
+
+DATA
+  Lines  ESPN's public odds feed. ESPN BET Dec 2023 - Nov 2025 (training), DraftKings Oct 20 - Dec 23, 2026 (test).
+         Points, rebounds, assists, threes, steals, blocks, and the four combos. Opening and closing line, both prices.
+  Stats  hoopR player box scores 2022-23 to 2026-27. A bet counts only if the player played (books void the rest).
+  Openers of ESPN BET that came from an alternate line are dropped (margin outside 2-14% or a price past -250/+200).
+
+QUESTIONS, IN ORDER
+  1. COST. DraftKings' margin by market; what betting every over and every under returned, at the open and at the close.
+  2. IS THE PRICE RIGHT. Share of overs that won, by the no-vig chance the price implied (buckets).
+  3. MODEL (primary test). Projection = expected minutes x per-minute rate, both from earlier games only, plus:
+     recent form at several speeds, opponent (what it allows for that stat, by position), pace, home, rest, back-to-back,
+     games started, days since last game, regular teammates who missed the previous game, the same player's other prop
+     lines (points + rebounds + assists against the combo lines), and the market's own no-vig chance.
+     Learner A: logistic regression on few features. Learner B: gradient boosting on all, predicting (result - market chance).
+     Walk-forward: fitted only on games before each test week. Settings picked on the ESPN BET seasons only.
+     PRIMARY: bets on DraftKings' OPENING price, Oct 20 - Dec 23, 2026, where the model says +4% or better (the profile's
+     bar for props), at most one market family per player per game (the best one). Pass = return above 0 with t >= 2
+     (errors clustered by game) AND positive value at DraftKings' own closing price.
+     Secondary, reported but not a pass on their own: 0/2/6/8% bars, closing-price bets, each market, each learner,
+     ESPN BET seasons out of sample.
+  4. MATCHUPS (the user's idea). Do opponent and style features add anything once the price is known? Same model with and
+     without them, out of sample.
+  5. RULES OF THUMB, fixed list, both datasets, same direction needed in both and t >= 2 in both to count:
+       a all unders | b unders when the line is 15%+ above the player's long-run average | c overs when it is 15%+ below
+       d follow the line move at the closing price | e fade it | f unders on back-to-backs
+       g overs vs the 6 defences that allow most of that stat, unders vs the 6 that allow least
+       h overs for players whose regular teammate (28+ min) is out, at the closing price
+       i overs when the player beat this line in 8+ of his last 10 | j unders when he missed it in 8+ of 10
+       k threes: overs vs teams that allow most three-point attempts (the switching question)
+  6. LINE MOVES. Can the model tell which way the opening line will move? Value of model picks at the close.
+
+COMPARISONS: 1 primary + about 40 secondary. At 40 looks, two will show t >= 2 by luck. A rule must hold in both datasets.
+
+IF THE PRIMARY PASSES: a paper test on the page from the next morning (its own lane, the usual gate). No money first.
+IF IT FAILS: say so plainly, and keep props for boosts only.
+
+ADDED AFTER THE OLDER SEASONS, BEFORE THIS SEASON'S TEST (Dec 25, 10:05 PM ET)
+  Older seasons, opening prices, 4% bar: logistic +3.3% +-3.0 (n 3,995, 2024-25) and +5.6% +-7.5 (n 641, fall 2025);
+  boosting (smallest of four settings had the best log-loss) +0.4% +-2.6 and -0.3% +-10.4. At closing prices both are about 0.
+  PRIMARY learner = logistic (Learner A), as coded in mdl.py, unchanged. Boosting uses the smallest setting (boost0). Their
+  average is reported too. Refit weekly on all older seasons plus this season's earlier weeks.
+  Robustness fixed now: leave out players whose team also played the day before (an opening line can be posted before last
+  night's game ends); training on ESPN BET only; first half against second half of the season so far.
+
+SECOND MODEL, WRITTEN AFTER THE PRIMARY RESULT (Dec 25, 10:45 PM ET). It is judged by the paper test from now on; what it shows
+on this season's games is evidence, not proof, because the primary had already been run on them.
+  Model C: same pre-game information plus (1) the player's closing lines in his last games, (2) how his teammates' and opponents'
+  lines sit against their own projections, fitted to the closing price (corrected for the over tilt, correction fitted on
+  training data only) instead of to wins and losses. Settings from the older seasons only. Same bars, same one-per-player rule.
+  Model C settings picked on the older seasons: set 1 (400 trees, 31 leaves): explains 10.4% and 11.1% of the open-to-close move.
+  This season: refit weekly on the older seasons plus this season's earlier weeks; correction of the close from older seasons only.

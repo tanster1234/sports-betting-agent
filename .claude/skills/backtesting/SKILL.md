@@ -105,6 +105,18 @@ quote as current. The scripts and the designs written before the runs are in
   carried-over ratings are stale. ESPN holds no lines before late Nov 2025, so a like-for-like
   re-test is not possible: paper-test it from January before believing it.
 
+Run on Dec 25, 2026 (`scripts/research/2026-12-25-nba-props/`; design written first):
+
+- **NBA props, DraftKings' opening line** (453 games this season, 46,295 lines; trained on ESPN BET Dec 2023 - Nov 2025):
+  the first positive result at regular prices. A model that predicts the open-to-close move picked 1,356 bets worth +5.9% at
+  DraftKings' closing price (t 16) that returned +8.5% ±4.8; 107 of them checked against Kalshi before tip-off were worth
+  +7.4% ±2.1. At closing prices the same information is worth nothing. Whether it survives to 8:20 AM is the paper test in
+  `scripts/nba_props/` (gate fixed in advance); not a bet until that says proven.
+- **NBA prop costs and rules of thumb** (269,000 lines): every over −9%, every under −3.4% to −4.2%. Overs when a regular
+  teammate is out −8% to −9%, overs on a hot streak −4% to −9%, following the line move −5%. None of eleven rules passed.
+- **The exchange price as fair price** (3,394 main lines, Nov 2 - Dec 24, 2026): right in every bucket (57.2% said, 57.3% won;
+  74.3% and 73.1%; underdogs 39.5% and 39.9%).
+
 ## Forward testing
 
 The only test that can't be overfit is the future. Paper-trade a strategy for a month by logging
