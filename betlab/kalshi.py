@@ -415,6 +415,18 @@ def assign_events(games: Sequence[dict], events: Dict[str, List[dict]], window_h
 # fair probabilities
 # ---------------------------------------------------------------------------
 
+def _close(win: Optional[str], no: bool = False, push: Optional[Sequence[Optional[str]]] = None,
+           other: Optional[str] = None) -> Optional[dict]:
+    """The market(s) a row's closing price comes from: ``win`` is the ticker whose last trade before the
+    start is the chance of winning (``TICKER:no`` for the NO side, as ``closing_price`` reads it), ``push``
+    the two strikes around a whole-number line (P(push) = P(over the lower) - P(over the upper)), and
+    ``other`` the other team's market of a moneyline, whose fair chance is the two normalised
+    (win / (win + other)), as its mid is.  None when a ticker is missing, as for a point between strikes."""
+    if not win or (push is not None and not all(push)):
+        return None
+    return {"win": f"{win}:no" if no else win, "push": list(push) if push else None, "other": other or None}
+
+
 def moneyline_fair(q_home: dict, q_away: dict) -> Optional[dict]:
     """Normalised mids, plus a band from the bids and asks: p_low_home = bid_h/(bid_h+ask_a)."""
     if q_home.get("mid") is None or q_away.get("mid") is None:
@@ -426,8 +438,11 @@ def moneyline_fair(q_home: dict, q_away: dict) -> Optional[dict]:
               "volume": min(q_home["volume"], q_away["volume"]),
               "trading": q_home.get("status") in TRADING and q_away.get("status") in TRADING,
               "exact": True, "strikes": []}
-    return {"home": {"p_mid": p, "p_low": lo, "p_high": hi, **common},
-            "away": {"p_mid": 1 - p, "p_low": 1 - hi, "p_high": 1 - lo, **common}}
+    th, ta = q_home.get("ticker"), q_away.get("ticker")
+    both = bool(th and ta)                         # one market alone is not the price this row was judged on
+    return {"home": {"p_mid": p, "p_low": lo, "p_high": hi, "close": _close(th, other=ta) if both else None, **common},
+            "away": {"p_mid": 1 - p, "p_low": 1 - hi, "p_high": 1 - lo,
+                     "close": _close(ta, other=th) if both else None, **common}}
 
 
 def ladder_point(ladder: Dict[float, dict], x: float, gap: float = GAP) -> Optional[dict]:
@@ -436,7 +451,7 @@ def ladder_point(ladder: Dict[float, dict], x: float, gap: float = GAP) -> Optio
     q = ladder.get(x)
     if q is not None:
         return {"p": q["mid"], "bid": q["bid"], "ask": q["ask"], "volume": q["volume"], "width": q["width"],
-                "trading": q.get("status") in TRADING, "exact": True, "strikes": [x]}
+                "trading": q.get("status") in TRADING, "exact": True, "strikes": [x], "ticker": q.get("ticker")}
     lo = max((k for k in ladder if k < x), default=None)
     hi = min((k for k in ladder if k > x), default=None)
     if gap <= 0 or lo is None or hi is None or hi - lo > gap + 1e-9:
@@ -449,7 +464,8 @@ def ladder_point(ladder: Dict[float, dict], x: float, gap: float = GAP) -> Optio
 
     return {"p": lerp("mid"), "bid": lerp("bid"), "ask": lerp("ask"),
             "volume": min(a["volume"], b["volume"]), "width": max(a["width"], b["width"]),
-            "trading": a.get("status") in TRADING and b.get("status") in TRADING, "exact": False, "strikes": [lo, hi]}
+            "trading": a.get("status") in TRADING and b.get("status") in TRADING, "exact": False, "strikes": [lo, hi],
+            "ticker": None}
 
 
 def line_fair(ladder: Dict[float, dict], line: float, gap: float = GAP) -> Optional[dict]:
@@ -463,15 +479,19 @@ def line_fair(ladder: Dict[float, dict], line: float, gap: float = GAP) -> Optio
         common = {"push": push, "width": max(hi["width"], lo["width"]), "volume": min(hi["volume"], lo["volume"]),
                   "trading": hi["trading"] and lo["trading"], "exact": hi["exact"] and lo["exact"],
                   "strikes": sorted(set(lo["strikes"] + hi["strikes"]))}
-        return {"over": {"p_mid": hi["p"], "p_low": hi["bid"], "p_high": hi["ask"], **common},
-                "under": {"p_mid": 1 - lo["p"], "p_low": 1 - lo["ask"], "p_high": 1 - lo["bid"], **common}}
+        pair = [lo.get("ticker"), hi.get("ticker")]
+        return {"over": {"p_mid": hi["p"], "p_low": hi["bid"], "p_high": hi["ask"],
+                         "close": _close(hi.get("ticker"), push=pair), **common},
+                "under": {"p_mid": 1 - lo["p"], "p_low": 1 - lo["ask"], "p_high": 1 - lo["bid"],
+                          "close": _close(lo.get("ticker"), no=True, push=pair), **common}}
     q = ladder_point(ladder, line, gap)
     if q is None:
         return None
     common = {"push": 0.0, "width": q["width"], "volume": q["volume"], "trading": q["trading"],
               "exact": q["exact"], "strikes": q["strikes"]}
-    return {"over": {"p_mid": q["p"], "p_low": q["bid"], "p_high": q["ask"], **common},
-            "under": {"p_mid": 1 - q["p"], "p_low": 1 - q["ask"], "p_high": 1 - q["bid"], **common}}
+    return {"over": {"p_mid": q["p"], "p_low": q["bid"], "p_high": q["ask"], "close": _close(q.get("ticker")), **common},
+            "under": {"p_mid": 1 - q["p"], "p_low": 1 - q["ask"], "p_high": 1 - q["bid"],
+                      "close": _close(q.get("ticker"), no=True), **common}}
 
 
 def _fair_american(p: float, push: float = 0.0) -> Optional[str]:
@@ -540,13 +560,14 @@ def _row(game: dict, market: str, side: str, label: str, line: Optional[float], 
     book = _book_p(price, other)
     gap = None if book is None or push >= 1 else fair["p_mid"] / (1.0 - push) - book
     suspect = gap is not None and abs(gap) > MAX_BOOK_GAP
-    return {"game": game["label"], "start": game["start"], "market": market, "side": side, "label": label,
-            "line": line, "book": game["book"], "price": format_american(price), "decimal": round(d, 4),
+    return {"game": game["label"], "event_id": game.get("event_id"), "start": game["start"], "market": market,
+            "side": side, "label": label, "line": line, "book": game["book"], "price": format_american(price),
+            "decimal": round(d, 4),
             "p_mid": round(fair["p_mid"], 4), "p_low": round(fair["p_low"], 4), "p_high": round(fair["p_high"], 4),
             "push": round(push, 4), "fair": _fair_american(fair["p_mid"], push),
             "ev_mid": round(ev_mid, 4), "ev_low": round(ev_low, 4), "min_ev": bar,
             "bet_only_at": _worst_price(fair["p_low"], bar, push),
-            "kalshi_event": event, "strikes": fair["strikes"], "exact": fair["exact"],
+            "kalshi_event": event, "strikes": fair["strikes"], "exact": fair["exact"], "close": fair.get("close"),
             "width": round(fair["width"], 4), "volume": round(fair["volume"]),
             "book_p": None if book is None else round(book, 4), "gap": None if gap is None else round(gap, 4),
             "suspect": suspect,

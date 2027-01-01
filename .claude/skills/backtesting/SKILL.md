@@ -102,8 +102,20 @@ quote as current. The scripts and the designs written before the runs are in
   raw; discovery Jan-Apr 2026, check Nov 2026) passed in no sport, market or weight. One cell was
   positive: college totals Jan-Apr 2026, +2.0% at the close (t 2.6, 256 bets) at the profile weight
   and +0.9% (t 2.5, 1,037 bets) at 0.35; the same rule ran -5.6% and -7.2% in Nov 2026, when
-  carried-over ratings are stale. ESPN holds no lines before late Nov 2025, so a like-for-like
-  re-test is not possible: paper-test it from January before believing it.
+  carried-over ratings are stale. A last check, fixed before looking (design 3, Jan 1, 2027), failed
+  too: December 2026 ran -2.2% (t -2.0, 103 bets) and -2.1% (t -3.5, 386 bets). Dropped.
+
+Run on Dec 25, 2026 (`scripts/research/2026-12-25-nba-props/`; design written first):
+
+- **NBA props, DraftKings' opening line** (453 games this season, 46,295 lines; trained on ESPN BET Dec 2023 - Nov 2025):
+  the first positive result at regular prices. A model that predicts the open-to-close move picked 1,356 bets worth +5.9% at
+  DraftKings' closing price (t 16) that returned +8.5% ±4.8; 107 of them checked against Kalshi before tip-off were worth
+  +7.4% ±2.1. At closing prices the same information is worth nothing. Whether it survives to 8:20 AM is the paper test in
+  `scripts/nba_props/` (gate fixed in advance); not a bet until that says proven.
+- **NBA prop costs and rules of thumb** (269,000 lines): every over −9%, every under −3.4% to −4.2%. Overs when a regular
+  teammate is out −8% to −9%, overs on a hot streak −4% to −9%, following the line move −5%. None of eleven rules passed.
+- **The exchange price as fair price** (3,394 main lines, Nov 2 - Dec 24, 2026): right in every bucket (57.2% said, 57.3% won;
+  74.3% and 73.1%; underdogs 39.5% and 39.9%).
 
 ## Forward testing
 
@@ -117,3 +129,19 @@ scan files> --date YYYY-MM-DD` gives one compact document (the morning price aga
 with `close`, `moved` and `res` to fill in from the book's own closing line once the games are
 over). Stored one per day, it shows whether value at the close keeps rising with the morning gap,
 which is the evidence the `lane:slow-line` test rests on.
+
+**Line watch: how long a good-looking line lasts.** One look a day cannot tell a slow book from a slow
+exchange. `python3 -m betlab watch snap --data <dir>` stores one snapshot of every DraftKings main line
+against Kalshi; the scheduled job `.github/workflows/line-watch.yml` runs it every 15 minutes and keeps the
+data on the `line-watch-data` branch. `watch close` fetches the exchange's last trade before the start for
+each line that was at least 1% better than the sharp price, and `watch report --format md` says how often
+such lines appear, how long they last, why they end (the book moved, the sharp price moved, the number
+changed) and what they were worth at the final price, at first sight and 10+ minutes later. Each game
+counts once; the verdict (collecting / proven / watch / stopped) uses the review's thresholds. Three things
+to know when reading it: a line counts only from the snapshot in which it is within 5 points of the book's
+own no-vig price (further off, a wrong match or a stale feed is likelier than a slow book), and one that
+never is gets listed, not counted; a final price needs a trade made after the line was first seen and in the
+last 3 hours before the start, so some lines have none; and a "Waiting" line means final prices have
+stalled, which is a fault to report, not a result. Read
+`REPORT.md` on the data branch (`git fetch origin line-watch-data && git show FETCH_HEAD:REPORT.md`) before
+saying anything about beating a book on speed.

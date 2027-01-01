@@ -52,3 +52,27 @@ Periods: discovery = 2025-26 from Jan 1, 2026 (Nov-Dec 2025 only warm the rating
 Measure: value of the opening bet at the closing market (mean and t); actual ROI with a bootstrap interval.
 Pass: mean closing value > 0 with t >= 2 in BOTH periods for the same sport, market and weight.
 Comparisons: 2 sports x 2 markets x 3 weights = 12.
+
+----------------------------------------------------------------------------------------------------------------
+PRE-SET DESIGN 3: college totals at DraftKings' opening line, December check
+(written Jan 1, 2027, 8:28 AM ET, before any December line move or result was looked at)
+
+Question: one piece of design 2 was positive (men's college basketball totals, Jan-Apr 2026, weight 0.20: +2.0% at the
+close, t 2.6, 256 bets). It failed in Nov 2026, when ratings carried over from last season were stale. Does it hold in
+December 2026, once the ratings have a month of this season's games?
+
+Model, weights, bar, price and measure: exactly design 2 (ratings_test.py, unchanged except for the period).
+Primary test (one): NCAAB totals, weight A (0.20), games of Dec 1-31, 2026, bet at the opening line when the blended
+EV is at least 2%; value of that bet at DraftKings' closing line.
+
+Decision, fixed now:
+  mean closing value <= 0  -> the idea is dropped; no paper test.
+  mean closing value >  0  -> a daily paper test at the prices of the morning look, from Jan 2. Gate as in the NBA props
+                              test: 100 closing prices over at least 7 days; mean >= +2% with t >= 2 = proven;
+                              mean <= 0, or t < 1 at 200 picks = stopped.
+Reported but not deciding: spreads, weights B and C, November again, how far totals move from open to close.
+
+Result (run Jan 1, 2027; 2,971 games this season, 1,081 December games with both lines):
+  primary, weight A: 103 bets, -2.21% at the close (t -2.0), 53-50, ROI -1.5%  -> dropped, no paper test
+  weight B: 386 bets, -2.07% (t -3.5); raw model: 825 bets, -3.54% (t -8.4); December spreads, weight A: 310 bets, +1.17% (t 1.2)
+  November again: -5.99% (A, 160 bets), -7.82% (B, 488), -6.31% (raw, 990)
