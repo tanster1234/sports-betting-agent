@@ -102,8 +102,8 @@ quote as current. The scripts and the designs written before the runs are in
   raw; discovery Jan-Apr 2026, check Nov 2026) passed in no sport, market or weight. One cell was
   positive: college totals Jan-Apr 2026, +2.0% at the close (t 2.6, 256 bets) at the profile weight
   and +0.9% (t 2.5, 1,037 bets) at 0.35; the same rule ran -5.6% and -7.2% in Nov 2026, when
-  carried-over ratings are stale. ESPN holds no lines before late Nov 2025, so a like-for-like
-  re-test is not possible: paper-test it from January before believing it.
+  carried-over ratings are stale. A last check, fixed before looking (design 3, Jan 1, 2027), failed
+  too: December 2026 ran -2.2% (t -2.0, 103 bets) and -2.1% (t -3.5, 386 bets). Dropped.
 
 Run on Dec 25, 2026 (`scripts/research/2026-12-25-nba-props/`; design written first):
 

@@ -6,10 +6,10 @@ Run them from the repo root with `PYTHONPATH=$PWD`.
 
 | Script | What it did |
 |---|---|
-| `DESIGN.txt` | The two designs for the opening-line tests, written before any outcome was looked at |
+| `DESIGN.txt` | The designs for the opening-line tests, each written before its outcome was looked at, and the result of the December check (design 3, Jan 1, 2027) |
 | `espn_lines.py` | DraftKings opening and closing lines plus final scores from ESPN game summaries (ESPN holds these from late Nov 2025 on) |
 | `form_test.py` | Opening lines vs recent team form, blind bets, and how far lines move (design 1) |
-| `ratings_test.py` | Opening lines against the Kalman ratings through `betlab.backtest` (design 2) |
+| `ratings_test.py` | Opening lines against the Kalman ratings through `betlab.backtest` (designs 2 and 3) |
 | `dk_close_fetch.py` | DraftKings' own closing line for every game in a set of saved morning scans |
 | `dk_close_analyze.py` | Value of each morning price at that close, by how it compared with the exchange |
 | `four_books.py` | Best price at DraftKings/FanDuel vs four NC books, against Pinnacle's no-vig price |

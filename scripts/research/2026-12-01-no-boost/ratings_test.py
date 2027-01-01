@@ -1,4 +1,5 @@
-"""Opening lines against a team-ratings model: see DESIGN.txt, design 2 (pre-set).  usage: ratings_test.py <nba|ncaab>"""
+"""Opening lines against a team-ratings model: see DESIGN.txt, designs 2 and 3 (pre-set).
+usage: ratings_test.py <nba|ncaab> [<YYYY-MM-DD from> <YYYY-MM-DD to>]     (design 3: ncaab 2026-12-01 2026-12-31)"""
 import json, os, sys
 from betlab.backtest import BacktestConfig, run_backtest
 from betlab.ratings import KalmanRatings, RatingParams
@@ -35,6 +36,8 @@ print(f"== {sport.upper()}: {len(games)} games for the ratings, {len(lines)} wit
 fac = lambda: KalmanRatings(params)
 WEIGHTS = (("A profile weights (0.15 / 0.20)", {"spread": 0.15, "total": 0.20}), ("B weight 0.35", {"spread": 0.35, "total": 0.35}), ("C raw model", None))
 PERIODS = (("discovery 2025-26 from Jan 1", "2026-01-01", "2026-04-20"), ("check 2026-27 to Nov 30", "2026-11-01", "2026-11-30"))
+if len(sys.argv) == 4:
+    PERIODS = ((f"{sys.argv[2]} to {sys.argv[3]}", sys.argv[2], sys.argv[3]),)
 out = {}
 for wname, mw in WEIGHTS:
     for pname, start, end in PERIODS:
